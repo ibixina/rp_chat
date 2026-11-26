@@ -44,7 +44,7 @@ OpenRouter and DeepInfra require an API key:
 
 The **Web Chat Bridge** route does not require a model API key or local server. It uses the companion browser extension to control your existing signed-in Gemini or DeepSeek tab.
 
-The default model is `sao10k/l3.3-euryale-70b` on OpenRouter (uncensored roleplay-tuned) with `NousResearch/Hermes-3-Llama-3.1-70B` on DeepInfra. The default memory model is the free `nvidia/nemotron-3-ultra-550b-a55b:free`.
+OpenRouter defaults to the free `nvidia/nemotron-3-ultra-550b-a55b:free` on a fresh install. `baidu/ernie-5.5-flash-preview:free` is available for chat and memory. DeepInfra defaults to `NousResearch/Hermes-3-Llama-3.1-70B`. Memory follows the chat model by default and can use a dedicated model in Settings.
 
 1. Open the app (hosted or local — see below).
 2. Click the profile icon (top-left) to open **AI Provider & Model Settings**.
@@ -137,7 +137,7 @@ The UI label says it best: *"placed at the very end of the prompt, giving it the
 
 The request sent to the provider is assembled as:
 
-1. `system` — persona system prompt (custom or default template, with current story memory)
+1. `system` — persona system prompt (custom or default template, with selected story memory)
 2. `user`/`assistant` — recent chat history, capped by **max message history** and **context budget** tokens
 3. `system` — steering instruction, only when regenerating with a custom instruction
 4. `system` — **end instruction**, if set (always final)
@@ -154,12 +154,11 @@ Hover or tap group messages to reply, regenerate a response with an optional ins
 
 ## Memory system
 
-Long roleplay outgrows any context window, so the app maintains a compact **story memory** per persona — a Markdown narrative log (scene, relationship state, unresolved hooks, established facts) that is injected into every prompt.
+The **story memory** is an editable Markdown log for each persona. A chat prompt includes a brief scene and relationship state plus older details relevant to the current turn. The context budget covers persona instructions, dialogue, and recalled memory, with priority for the current turn and recent dialogue.
 
-- Every **12 messages**, the app runs a background summarization pass on the last 12 messages.
-- The summarizer outputs **delta updates only** (`[SCENE UPDATE]`, `[EMOTIONAL/RELATIONSHIP UPDATE]`, `[NEW FACTS & MILESTONES]`, `[RESOLVED/REMOVED FACTS]`), which are merged into the existing memory — older facts are pruned instead of duplicated.
-- Summarization runs on a **separate model route** (default: free `nvidia/nemotron-3-ultra-550b-a55b:free`, or "Same as Chat"), so an expensive chat model doesn't burn tokens on bookkeeping.
-- Open the brain icon in the chat header to view/edit memory or hit **Summarize Now** to force a pass within the memory budget (default 5000 tokens).
+- After **12 new messages**, the app summarizes from the last successful checkpoint. Each request processes a bounded batch in chronological order.
+- The summarizer returns validated operations that can update or close existing plans by ID. A failed or malformed response leaves the checkpoint in place so a later request can retry the same range.
+- Open the brain icon to edit memory or run **Summarize Now**. The memory budget controls the summarizer's output tokens.
 
 Group chats maintain a separate four-section memory for key events, group dynamics, open plans, and established group facts. It is built only from the group transcript and never updates a persona's personal-chat memory.
 

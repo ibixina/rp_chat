@@ -91,6 +91,7 @@ test('a failed regeneration shows an inline error with retry beside the preserve
 test('successful replacements with error message ids remain in the next prompt', () => {
   const promptSource = source.slice(source.indexOf('  function preparePromptMessages('), source.indexOf('  function isWebBridgeExtensionAvailable('));
   const context = vm.createContext({
+    ConversationMemory: require('../conversation-memory'),
     buildEndInstruction: () => '', buildSystemPrompt: () => '', estimateTokens: () => 1
   });
   vm.runInContext(`${promptSource}\nthis.prepare = preparePromptMessages;`, context);

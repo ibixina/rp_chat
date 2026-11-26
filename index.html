@@ -221,7 +221,7 @@
               <i class="fa-solid fa-copy"></i> Load Default Template
             </button>
           </label>
-          <textarea id="form-memory-prompt" name="memoryPrompt" rows="4" placeholder="Enter custom instructions for auto-summarizing story memory every 12 messages..."></textarea>
+          <textarea id="form-memory-prompt" name="memoryPrompt" rows="4" placeholder="Tell the summarizer which details to preserve."></textarea>
         </div>
 
         <!-- End Instruction (Appended at the very end of the prompt for highest priority) -->
@@ -325,7 +325,7 @@
               <i class="fa-solid fa-copy"></i> Load Default Template
             </button>
           </label>
-          <textarea id="memory-prompt-textarea" class="memory-edit-textarea" rows="4" placeholder="Enter custom instructions for auto-summarizing story memory for this persona..."></textarea>
+          <textarea id="memory-prompt-textarea" class="memory-edit-textarea" rows="4" placeholder="Tell the summarizer which details to preserve."></textarea>
         </div>
       </div>
       <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
@@ -400,7 +400,8 @@
         <div class="form-group">
           <label for="settings-model-preset">Model Engine Selection</label>
           <select id="settings-model-preset" class="form-control" style="margin-bottom: 4px;">
-            <option value="nvidia/nemotron-3-ultra-550b-a55b:free">OpenRouter: nvidia/nemotron-3-ultra-550b-a55b:free (Free 550B)</option>
+            <option value="nvidia/nemotron-3-ultra-550b-a55b:free">OpenRouter: Nemotron 3 Ultra (free)</option>
+            <option value="baidu/ernie-5.5-flash-preview:free">OpenRouter: ERNIE 5.5 Flash Preview (free)</option>
             <option value="sao10k/l3.3-euryale-70b">OpenRouter: sao10k/l3.3-euryale-70b (Unrestricted RP)</option>
             <option value="meta-llama/llama-3.3-70b-instruct">OpenRouter: meta-llama/llama-3.3-70b-instruct (Fast 70B)</option>
             <option value="gryphe/mythomax-l2-13b">OpenRouter: gryphe/mythomax-l2-13b (Classic RP)</option>
@@ -426,30 +427,30 @@
         </div>
 
         <div class="form-group">
-          <label for="settings-freq-penalty">Frequency Penalty: <span id="freq-penalty-display" style="color: var(--accent-green); font-weight: 600;">0.65</span></label>
-          <input type="range" id="settings-freq-penalty" min="0.00" max="2.00" step="0.05" value="0.65" style="width: 100%; cursor: pointer;">
-          <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Penalizes words based on their frequency to prevent repeating verbatim phrases.</span>
+          <label for="settings-freq-penalty">Frequency Penalty: <span id="freq-penalty-display" style="color: var(--accent-green); font-weight: 600;">0</span></label>
+          <input type="range" id="settings-freq-penalty" min="0.00" max="2.00" step="0.05" value="0" style="width: 100%; cursor: pointer;">
+          <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Reduces token reuse on supported models.</span>
         </div>
 
         <div class="form-group">
-          <label for="settings-presence-penalty">Presence Penalty: <span id="presence-penalty-display" style="color: var(--accent-green); font-weight: 600;">0.45</span></label>
-          <input type="range" id="settings-presence-penalty" min="0.00" max="2.00" step="0.05" value="0.45" style="width: 100%; cursor: pointer;">
-          <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Encourages the AI to introduce new vocabulary, ideas, and physical actions.</span>
+          <label for="settings-presence-penalty">Presence Penalty: <span id="presence-penalty-display" style="color: var(--accent-green); font-weight: 600;">0</span></label>
+          <input type="range" id="settings-presence-penalty" min="0.00" max="2.00" step="0.05" value="0" style="width: 100%; cursor: pointer;">
+          <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Encourages new tokens on supported models.</span>
         </div>
 
         <div class="form-group">
-          <label for="settings-rep-penalty">Repetition Penalty: <span id="rep-penalty-display" style="color: var(--accent-green); font-weight: 600;">1.18</span></label>
-          <input type="range" id="settings-rep-penalty" min="1.00" max="2.00" step="0.02" value="1.18" style="width: 100%; cursor: pointer;">
-          <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Prevents looping dialogue and sentence re-use during generation.</span>
+          <label for="settings-rep-penalty">Repetition Penalty: <span id="rep-penalty-display" style="color: var(--accent-green); font-weight: 600;">1</span></label>
+          <input type="range" id="settings-rep-penalty" min="1.00" max="2.00" step="0.02" value="1" style="width: 100%; cursor: pointer;">
+          <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Discourages repeated tokens on supported models. Nemotron 3 Ultra and ERNIE free endpoints skip these three penalties.</span>
         </div>
 
         <div class="form-group">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
             <label for="settings-context-budget" style="margin-bottom: 0;">Context Budget (tokens):</label>
-            <input type="number" id="settings-context-budget-num" min="1000" max="200000" step="500" value="6000" style="width: 100px; padding: 2px 6px; font-size: 12px; font-weight: 600; color: var(--accent-green); background: var(--bg-tertiary, #1e1e1e); border: 1px solid var(--border-color, #333); border-radius: 4px; text-align: right;">
+            <input type="number" id="settings-context-budget-num" min="1000" max="200000" step="500" value="12000" style="width: 100px; padding: 2px 6px; font-size: 12px; font-weight: 600; color: var(--accent-green); background: var(--bg-tertiary, #1e1e1e); border: 1px solid var(--border-color, #333); border-radius: 4px; text-align: right;">
           </div>
-          <input type="range" id="settings-context-budget" min="1000" max="200000" step="500" value="6000" style="width: 100%; cursor: pointer;">
-          <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">How many tokens of message history to include. Lower = cheaper, higher = more context. Memory covers older events.</span>
+          <input type="range" id="settings-context-budget" min="1000" max="200000" step="500" value="12000" style="width: 100%; cursor: pointer;">
+          <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Estimated input limit for persona instructions, recent dialogue, and selected story memory.</span>
         </div>
 
         <div class="form-group">
@@ -487,7 +488,8 @@
           <div class="form-group" id="group-memory-model" style="display: none;">
             <label for="settings-memory-model-preset" style="font-size: 12px;">Memory Model Engine</label>
             <select id="settings-memory-model-preset" class="form-control" style="margin-bottom: 4px;">
-              <option value="nvidia/nemotron-3-ultra-550b-a55b:free">nvidia/nemotron-3-ultra-550b-a55b:free (Free 550B)</option>
+              <option value="nvidia/nemotron-3-ultra-550b-a55b:free">Nemotron 3 Ultra (free)</option>
+              <option value="baidu/ernie-5.5-flash-preview:free">ERNIE 5.5 Flash Preview (free)</option>
               <option value="sao10k/l3.3-euryale-70b">sao10k/l3.3-euryale-70b (Euryale 70B)</option>
               <option value="meta-llama/llama-3.3-70b-instruct">meta-llama/llama-3.3-70b-instruct</option>
               <option value="gryphe/mythomax-l2-13b">gryphe/mythomax-l2-13b</option>
@@ -511,7 +513,7 @@
               <input type="number" id="settings-memory-budget-num" min="1000" max="200000" step="500" value="5000" style="width: 100px; padding: 2px 6px; font-size: 12px; font-weight: 600; color: var(--accent-green); background: var(--bg-tertiary, #1e1e1e); border: 1px solid var(--border-color, #333); border-radius: 4px; text-align: right;">
             </div>
             <input type="range" id="settings-memory-budget" min="1000" max="200000" step="500" value="5000" style="width: 100%; cursor: pointer;">
-            <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Maximum token allocation reserved for generating and storing story memory summaries.</span>
+            <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Maximum output tokens per memory update, including any model reasoning.</span>
           </div>
         </div>
 
@@ -883,6 +885,7 @@
   <!-- Toast Notification Container -->
   <div id="toast-container" class="toast-container"></div>
 
+  <script src="conversation-memory.js"></script>
   <script src="group-chat.js"></script>
   <script src="extension/provider-errors.js"></script>
   <script src="app.js"></script>

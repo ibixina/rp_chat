@@ -136,12 +136,10 @@ async function buildIncrementalPrompt(request, thread) {
   const systemFingerprint = await fingerprint(persistentSystem);
   const sections = [];
 
-  if (instructionFingerprint !== thread.instructionFingerprint) {
+  if (instructionFingerprint !== thread.instructionFingerprint || systemFingerprint !== thread.systemFingerprint) {
     sections.push(`<SYSTEM_UPDATE>\nReplace the prior persona instructions with these instructions:\n${persistentSystem}\n</SYSTEM_UPDATE>`);
-  } else if (memoryFingerprint !== thread.memoryFingerprint) {
+  } else if (request.memory && memoryFingerprint !== thread.memoryFingerprint) {
     sections.push(`<MEMORY_UPDATE>\nReplace the prior story memory with this updated memory:\n${request.memory || 'No prior narrative memory recorded.'}\n</MEMORY_UPDATE>`);
-  } else if (systemFingerprint !== thread.systemFingerprint) {
-    sections.push(`<SYSTEM_UPDATE>\nReplace the prior persona instructions with these instructions:\n${persistentSystem}\n</SYSTEM_UPDATE>`);
   }
 
   messages.forEach((message, index) => {

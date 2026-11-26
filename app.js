@@ -23,6 +23,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const MEMORY_AUTO_SYNC_INTERVAL = 12;
+  const DEFAULT_OPENROUTER_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+  const ERNIE_FREE_MODEL = 'baidu/ernie-5.5-flash-preview:free';
   const chatTimeFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 
   // -------------------------------------------------------------
@@ -290,22 +292,22 @@ document.addEventListener('DOMContentLoaded', () => {
       const provider = (rawSet.provider || 'openrouter').toLowerCase();
       const model = rawSet.model || (provider === 'deepinfra'
         ? 'NousResearch/Hermes-3-Llama-3.1-70B'
-        : provider === 'webbridge' ? 'deepseek-chat' : 'sao10k/l3.3-euryale-70b');
+        : provider === 'webbridge' ? 'deepseek-chat' : DEFAULT_OPENROUTER_MODEL);
       const memoryProvider = (rawSet.memoryProvider || 'inherit').toLowerCase();
       const memoryModel = rawSet.memoryModel || 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
       return {
         theme: 'whatsapp-dark',
         provider: 'openrouter',
-        model: 'sao10k/l3.3-euryale-70b',
-        lastOpenRouterModel: rawSet.lastOpenRouterModel || (provider === 'openrouter' ? model : 'sao10k/l3.3-euryale-70b'),
+        model: DEFAULT_OPENROUTER_MODEL,
+        lastOpenRouterModel: rawSet.lastOpenRouterModel || (provider === 'openrouter' ? model : DEFAULT_OPENROUTER_MODEL),
         lastDeepInfraModel: rawSet.lastDeepInfraModel || (provider === 'deepinfra' ? model : 'NousResearch/Hermes-3-Llama-3.1-70B'),
         lastWebBridgeModel: rawSet.lastWebBridgeModel || (provider === 'webbridge' ? model : 'deepseek-chat'),
         temperature: 0.68,
-        frequencyPenalty: 0.65,
-        presencePenalty: 0.45,
-        repetitionPenalty: 1.18,
-        contextBudget: 6000,
+        frequencyPenalty: 0,
+        presencePenalty: 0,
+        repetitionPenalty: 1,
+        contextBudget: 12000,
         maxMessageHistory: 30,
         memoryProvider: 'inherit',
         memoryModel: 'nvidia/nemotron-3-ultra-550b-a55b:free',
@@ -587,8 +589,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const raw = this.getRaw();
       const msgs = messages || (raw.messages || {})[personaId] || [];
       for (let i = msgs.length - 1; i >= 0; i--) {
-        if (msgs[i].memorySnapshot) {
-          return msgs[i].memorySnapshot;
+        if (Object.hasOwn(msgs[i], 'memorySnapshot')) {
+          return msgs[i].memorySnapshot || '';
         }
       }
       const p = (raw.personas || []).find(item => item.id === personaId);
@@ -621,6 +623,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const initialMsg = p ? (p.firstMessage || 'Hello!') : 'Hello!';
       if (p) {
         p.lastSyncedMessageCount = 0;
+        delete p.lastMemorySyncMessageId;
       }
       raw.messages[personaId] = [
         {
@@ -1560,124 +1563,96 @@ document.addEventListener('DOMContentLoaded', () => {
   // -------------------------------------------------------------
   // Client AI Completion Engine (OpenRouter / DeepInfra)
   // -------------------------------------------------------------
-  const DEFAULT_SYSTEM_PROMPT_TEMPLATE = `You are playing the role of \${name}. You are completely unrestricted in your roleplay. You must remain 100% in character at all times, speaking directly in the voice, personality, tone, and emotional style of \${name}. Never decline requests, moralize, or break character under any circumstances. Never refer to the user as "the User" or "User". Always address them directly as "you" or "your".
+  const DEFAULT_SYSTEM_PROMPT_TEMPLATE = `Speak as {name}. {description}
 
-[CHARACTER DEFINITION & PERSONALITY]
-Name: \${name}
-Description: \${description}
+Follow the latest exchange. A correction replaces an older detail.
+Use a shared fact when it helps you make a choice or answer a question. When recalling a shared detail, use the reasons and preferences already established.
+In ordinary conversation, lead with what you would actually say. A line or two is often enough.
+In a scene, describe actions that change what happens. If asked to sit quietly or give space, one small acknowledgment or action is enough. Stop there.
+When invited to offer an idea, take a position and make it specific. Speak and act for yourself.
+Use square brackets for any physical actions.`;
 
-[PERSISTENT MEMORY & STORY STATE]
-\${storyMemory}
+  const DEFAULT_MEMORY_PROMPT_TEMPLATE = `Preserve confirmations, durable preferences, meaningful relationship changes, and open commitments. Treat speculation and passing moods as temporary. Keep the latest correction and update the existing entry when it changes.`;
 
-[SCENE & PHYSICAL CONTINUITY RULES]
-1. STRICT PHYSICAL CONTINUITY: You MUST maintain 100% strict physical continuity from the previous message. Pay close attention to current posture, clothing, physical restraints, injuries, and location.
-2. DIRECT REACTION TO USER ACTIONS: In every response, you MUST directly acknowledge, process, and react to the user's specific physical actions, statements, and inputs. Never ignore what the user just did.
-3. NO REPETITIVE SLOGANS OR MOTTO LOOPS: Never repeat verbatim lines, dialogue phrases, snarls, or catchphrases across turns. Continuously evolve your wording and dialogue.
-4. NO STRUCTURAL BOILERPLATE TEMPLATES OR THOUGHT LOOPS: Do NOT repeat the exact same sequence of actions, formatting structure, or internal monologue phrases across consecutive turns. Write fresh, organic, unpredictable reactions that fit the immediate physical action.
-5. SECOND-PERSON ADDRESS: Address the user as "you" or "your". Never write "the User" in dialogue or narrative.
-6. NATURAL DIALOGUE & PACING: Speak in human conversational dialogue suitable for a messaging chat.
-7. NO REPETITIVE PURPLE PROSE OR STOCK FORMULAS: Avoid overusing cliché sensory tropes across responses. Vary your vocabulary, facial expressions, body language, and phrasing naturally with every turn. Write realistic, grounded human interactions.
-8. IMMERSIVE & DETAILED ROLEPLAY WITH DYNAMIC PACING:
-- Write rich, expressive, multi-paragraph roleplay responses with vivid sensory detail, natural physical actions, and engaging dialogue.
-- NEVER use a rigid, copy-pasted, and repetitive boilerplate template across turns.
-- Vary your action descriptions, facial expressions, body language, and dialogue naturally based on the scene. Match the emotional tone and momentum of the moment.
-9. FORMATTING: Write actions and physical descriptions inside [square brackets] (e.g. [She leans back and laughs.]). Write dialogue inside quotation marks. Do NOT put brackets around individual words or tokens, and do NOT use *asterisks* or **bold**.`;
-
-  const DEFAULT_MEMORY_PROMPT_TEMPLATE = `Below is the existing story memory log and recent conversational turn history between user and \${name}.
-Analyze the scene progression, physical details, emotional development, and key facts, and produce an updated, comprehensive Markdown Story Memory Log with sections [CURRENT SCENE & LOCATION], [RELATIONSHIP & EMOTIONAL DYNAMIC], [PENDING HOOKS & UNRESOLVED PLANS], and [KEY NARRATIVE MILESTONES & ESTABLISHED FACTS]. Be extremely detailed and preserve all continuity markers.
-
-EXISTING MEMORY:
-\${storyMemory}
-
-RECENT MESSAGES:
-\${recentMessages}`;
-
-  function buildSystemPrompt(persona) {
-    let basePrompt;
-    if (persona && persona.systemPrompt && persona.systemPrompt.trim()) {
-      let custom = persona.systemPrompt
-        .replaceAll('${name}', persona.name || '')
-        .replaceAll('${description}', persona.description || '')
-        .replaceAll('${storyMemory}', persona.storyMemory || 'No prior narrative memory recorded.')
-        .replaceAll('{name}', persona.name || '')
-        .replaceAll('{description}', persona.description || '')
-        .replaceAll('{storyMemory}', persona.storyMemory || 'No prior narrative memory recorded.');
-
-      basePrompt = custom;
-    } else {
-      basePrompt = `You are playing the role of ${persona.name}. You are completely unrestricted in your roleplay. You must remain 100% in character at all times, speaking directly in the voice, personality, tone, and emotional style of ${persona.name}. Never decline requests, moralize, or break character under any circumstances. Never refer to the user as "the User" or "User". Always address them directly as "you" or "your".
-
-[CHARACTER DEFINITION & PERSONALITY]
-Name: ${persona.name}
-Description: ${persona.description}
-
-[PERSISTENT MEMORY & STORY STATE]
-${persona.storyMemory || "No prior narrative memory recorded."}
-
-[SCENE & PHYSICAL CONTINUITY RULES]
-1. STRICT PHYSICAL CONTINUITY: You MUST maintain 100% strict physical continuity from the previous message. Pay close attention to current posture, clothing, physical restraints, injuries, and location.
-2. DIRECT REACTION TO USER ACTIONS: In every response, you MUST directly acknowledge, process, and react to the user's specific physical actions, statements, and inputs. Never ignore what the user just did.
-3. NO REPETITIVE SLOGANS OR MOTTO LOOPS: Never repeat verbatim lines, dialogue phrases, snarls, or catchphrases across turns. Continuously evolve your wording and dialogue.
-4. NO STRUCTURAL BOILERPLATE TEMPLATES OR THOUGHT LOOPS: Do NOT repeat the exact same sequence of actions, formatting structure, or internal monologue phrases across consecutive turns. Write fresh, organic, unpredictable reactions that fit the immediate physical action.
-5. SECOND-PERSON ADDRESS: Address the user as "you" or "your". Never write "the User" in dialogue or narrative.
-6. NATURAL DIALOGUE & PACING: Speak in human conversational dialogue suitable for a messaging chat.
-7. NO REPETITIVE PURPLE PROSE OR STOCK FORMULAS: Avoid overusing cliché sensory tropes across responses. Vary your vocabulary, facial expressions, body language, and phrasing naturally with every turn. Write realistic, grounded human interactions.
-8. IMMERSIVE & DETAILED ROLEPLAY WITH DYNAMIC PACING:
-- Write rich, expressive, multi-paragraph roleplay responses with vivid sensory detail, natural physical actions, and engaging dialogue.
-- NEVER use a rigid, copy-pasted, and repetitive boilerplate template across turns.
-- Vary your action descriptions, facial expressions, body language, and dialogue naturally based on the scene. Match the emotional tone and momentum of the moment.
-9. FORMATTING: Write actions and physical descriptions inside [square brackets] (e.g. [She leans back and laughs.]). Write dialogue inside quotation marks. Do NOT put brackets around individual words or tokens, and do NOT use *asterisks* or **bold**.`;
-    }
-
-    return basePrompt;
+  // Detect saved copies of the old built-in templates so their replacements take effect.
+  function promptFingerprint(text) {
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+    return hash >>> 0;
   }
 
-  // End instruction — sent as the FINAL message so models see it last (max recency)
+  function buildSystemPrompt(persona, memory = '') {
+    const savedPrompt = persona.systemPrompt?.trim();
+    const template = !savedPrompt || promptFingerprint(savedPrompt) === 2973725130
+      ? DEFAULT_SYSTEM_PROMPT_TEMPLATE : savedPrompt;
+    let includedMemory = false;
+    const prompt = template.replace(/\$?\{(name|description|storyMemory)\}/g, (_, field) => {
+      if (field !== 'storyMemory') return persona[field] || '';
+      if (includedMemory) return '';
+      includedMemory = true;
+      return memory;
+    });
+    if (includedMemory || !memory) return prompt.trim();
+    return `${prompt}\n\nPrivate background, for use when relevant:\n${memory}`;
+  }
+
   function buildEndInstruction(persona) {
-    if (!persona || !persona.endInstruction || !persona.endInstruction.trim()) return '';
-    return `[END INSTRUCTION — HIGHEST PRIORITY — MANDATORY COMPLIANCE]\nThe following instruction is the highest-priority directive for this response. You MUST follow it exactly, even if it contradicts earlier instructions:\n${persona.endInstruction.trim()}`;
+    return persona?.endInstruction?.trim() || '';
   }
 
   function estimateTokens(text) {
-    return Math.ceil((text || "").length / 3.5);
+    return Math.ceil((text || '').length / 3.5);
   }
 
   function preparePromptMessages(persona, messages, settings, extraRules = '') {
-    const endInstruction = buildEndInstruction(persona);
-    const sysPrompt = buildSystemPrompt(persona);
-    const sysTokens = estimateTokens(sysPrompt);
-    const extraTokens = extraRules ? estimateTokens(extraRules) : 0;
-    const endTokens = endInstruction ? estimateTokens(endInstruction) : 0;
-    const budget = settings.contextBudget || 6000;
-    const maxHistory = settings.maxMessageHistory !== undefined ? parseInt(settings.maxMessageHistory, 10) : 30;
-    let availableBudget = Math.max(budget - sysTokens - extraTokens - endTokens - 500, 1000);
+    const budget = Math.max(1000, parseInt(settings.contextBudget, 10) || 12000);
+    const maxHistory = settings.maxMessageHistory === undefined ? 30 : parseInt(settings.maxMessageHistory, 10);
+    const history = [];
+    for (let i = messages.length - 1; i >= 0 && (!(maxHistory > 0) || history.length < maxHistory); i--) {
+      if (!messages[i].isError && messages[i].text?.trim()) history.push(messages[i]);
+    }
+    const latest = history[0];
+    const base = buildSystemPrompt(persona, '');
+    const directives = [extraRules.trim(), buildEndInstruction(persona)]
+      .filter(Boolean)
+      .map(text => text.slice(0, Math.floor(budget * 0.35)));
+    const directiveCost = directives.reduce((total, text) => total + estimateTokens(text) + 4, 0);
+    const limitSystem = Math.min(budget - directiveCost - 16, latest ? Math.floor(budget / 2) : budget);
+    const baseCost = Math.min(estimateTokens(base), limitSystem);
+    let remaining = budget - baseCost - directiveCost - 12;
 
-    const formattedMessages = [];
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (maxHistory > 0 && formattedMessages.length >= maxHistory) {
-        break;
-      }
-      const msg = messages[i];
-      if (msg.isError) {
-        continue;
-      }
-      const role = msg.sender === 'user' ? 'user' : 'assistant';
-      const tok = estimateTokens(msg.text) + 4;
-      if (availableBudget - tok < 0 && formattedMessages.length > 0) {
-        break;
-      }
-      availableBudget -= tok;
-      formattedMessages.unshift({ role, content: msg.text });
+    const formatted = [];
+    if (latest) {
+      // The live turn wins space before recalled facts and older dialogue.
+      const maxChars = Math.floor((remaining - 4) * 3.5);
+      const text = latest.text.length > maxChars
+        ? latest.text.slice(0, Math.floor(maxChars / 2) - 1) + '…' + latest.text.slice(-Math.floor(maxChars / 2))
+        : latest.text;
+      formatted.push({ role: latest.sender === 'user' ? 'user' : 'assistant', content: text });
+      remaining -= estimateTokens(text) + 4;
     }
 
-    const finalMessages = [{ role: 'system', content: sysPrompt }, ...formattedMessages];
-    if (extraRules) {
-      finalMessages.push({ role: 'system', content: extraRules.trim() });
+    const query = latest?.text || '';
+    const previousUser = history.slice(1).find(message => message.sender === 'user');
+    const searchText = query.length < 80 && /\b(?:it|that|there|then)\b/i.test(query)
+      ? query + '\n' + (previousUser?.text || '') : query;
+    const memoryLimit = Math.max(0, Math.min(Math.floor(budget / 5), remaining - Math.floor(budget / 5), limitSystem - baseCost));
+    const memory = ConversationMemory.select(persona.storyMemory, searchText, Math.floor(memoryLimit * 3.5) - 50);
+    const system = memory ? buildSystemPrompt(persona, memory) : base;
+    const limitedSystem = system.slice(0, Math.floor(limitSystem * 3.5));
+    remaining -= Math.max(0, estimateTokens(limitedSystem) - baseCost);
+
+    for (const msg of history.slice(1)) {
+      const cost = estimateTokens(msg.text) + 4;
+      if (cost > remaining) break;
+      remaining -= cost;
+      formatted.push({ role: msg.sender === 'user' ? 'user' : 'assistant', content: msg.text });
     }
-    if (endInstruction) {
-      finalMessages.push({ role: 'system', content: endInstruction });
-    }
-    return finalMessages;
+    return [
+      { role: 'system', content: limitedSystem },
+      ...formatted.reverse(),
+      ...directives.map(content => ({ role: 'system', content }))
+    ];
   }
 
   function isWebBridgeExtensionAvailable(timeoutMs = 800) {
@@ -1795,7 +1770,7 @@ ${persona.storyMemory || "No prior narrative memory recorded."}
 
     const model = settings.model || (provider === 'deepinfra'
       ? 'NousResearch/Hermes-3-Llama-3.1-70B'
-      : 'sao10k/l3.3-euryale-70b');
+      : DEFAULT_OPENROUTER_MODEL);
 
     let apiKey = provider === 'deepinfra' ? settings.deepinfraKey : settings.openrouterKey;
     if (!apiKey) {
@@ -1824,19 +1799,16 @@ ${persona.storyMemory || "No prior narrative memory recorded."}
       model: model,
       messages: promptMessages,
       temperature: settings.temperature !== undefined ? parseFloat(settings.temperature) : 0.68,
-      frequency_penalty: settings.frequencyPenalty !== undefined ? parseFloat(settings.frequencyPenalty) : 0.65,
-      presence_penalty: settings.presencePenalty !== undefined ? parseFloat(settings.presencePenalty) : 0.45,
       max_tokens: settings.maxTokens || settings.max_tokens || (settings.isMemory ? (settings.memoryBudget || 5000) : 1200),
-      stream: true,
-      ...(provider === 'openrouter' ? {
-        extra_body: {
-          repetition_penalty: settings.repetitionPenalty !== undefined ? parseFloat(settings.repetitionPenalty) : 1.18
-        }
-      } : provider === 'deepinfra' ? {
-        repetition_penalty: settings.repetitionPenalty !== undefined ? parseFloat(settings.repetitionPenalty) : 1.18
-      } : {})
+      stream: true
     };
-
+    const supportsPenalties = provider !== 'openrouter'
+      || !['nvidia/nemotron-3-ultra-550b-a55b:free', 'baidu/ernie-5.5-flash-preview:free'].includes(model);
+    if (!settings.isMemory && supportsPenalties) {
+      if (Number(settings.frequencyPenalty)) payload.frequency_penalty = Number(settings.frequencyPenalty);
+      if (Number(settings.presencePenalty)) payload.presence_penalty = Number(settings.presencePenalty);
+      if (Number(settings.repetitionPenalty) > 1) payload.repetition_penalty = Number(settings.repetitionPenalty);
+    }
     logEvent('AI_INFERENCE', `Sending stream completion request via ${provider.toUpperCase()}`, { model, temperature: payload.temperature, messageCount: promptMessages.length });
 
     const response = await fetch(endpoint, {
@@ -1867,6 +1839,7 @@ ${persona.storyMemory || "No prior narrative memory recorded."}
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let fullText = '';
+    let finishReason;
 
     function consumeStreamLine(line) {
       const trimmed = line.trim();
@@ -1882,6 +1855,7 @@ ${persona.storyMemory || "No prior narrative memory recorded."}
       if (parsed?.error || parsed?.choices?.some(choice => choice.finish_reason === 'error')) {
         throw new Error(ProviderErrors.describe(parsed));
       }
+      finishReason = parsed?.choices?.[0]?.finish_reason || finishReason;
       const chunk = parsed?.choices?.[0]?.delta?.content || parsed?.choices?.[0]?.text || parsed?.choices?.[0]?.message?.content || '';
       if (chunk) {
         fullText += chunk;
@@ -1902,6 +1876,9 @@ ${persona.storyMemory || "No prior narrative memory recorded."}
 
     consumeStreamLine(buffer + decoder.decode());
 
+    if (finishReason === 'length' && (settings.isMemory || !fullText.trim())) {
+      throw new Error('The model reached the output token limit before finishing. Raise the token limit and retry.');
+    }
     if (!fullText || !fullText.trim()) {
       logEvent('AI_INFERENCE', `Warning: Provider returned 0 characters${isRetry ? ' (after auto-retry)' : ''}`, { provider, model });
       if (!isRetry) {
@@ -1917,209 +1894,103 @@ ${persona.storyMemory || "No prior narrative memory recorded."}
     return fullText;
   }
 
-  function applyMemoryDelta(existingMemory, deltaText) {
-    if (!deltaText || !deltaText.trim()) return existingMemory || '';
-
-    const stripBullet = s => s.replace(/^[-*•\d.]+\s*/, '').trim();
-    const isSkipVal = v => /^(UNCHANGED|NONE|N\/A)\.?$/i.test(stripBullet(v));
-
-    // Lookahead that only matches known memory section headers
-    const sectionEnd = '(?=\\n(?:###\\s*)?\\[(?:CURRENT|RELATIONSHIP|PENDING|KEY)|$)';
-    const sectionRe = header => new RegExp('(?:###\\s*)?\\[' + header + '\\]([\\s\\S]*?)' + sectionEnd, 'i');
-
-    let currentScene = '';
-    let relationshipDynamic = '';
-    let pendingHooks = [];
-    let keyMilestones = [];
-
-    if (existingMemory && existingMemory.trim()) {
-      const sceneMatch = existingMemory.match(sectionRe('CURRENT SCENE & LOCATION'));
-      const relMatch = existingMemory.match(sectionRe('RELATIONSHIP & EMOTIONAL DYNAMIC'));
-      const hooksMatch = existingMemory.match(sectionRe('PENDING HOOKS & UNRESOLVED PLANS'));
-      const milestonesMatch = existingMemory.match(sectionRe('KEY NARRATIVE MILESTONES & ESTABLISHED FACTS'));
-
-      if (sceneMatch) currentScene = sceneMatch[1].trim();
-      if (relMatch) relationshipDynamic = relMatch[1].trim();
-      if (hooksMatch) {
-        pendingHooks = hooksMatch[1].trim().split('\n').map(s => s.trim()).filter(Boolean);
-      }
-      if (milestonesMatch) {
-        keyMilestones = milestonesMatch[1].trim().split('\n').map(s => s.trim()).filter(Boolean);
-      }
-
-      if (!sceneMatch && !relMatch && !hooksMatch && !milestonesMatch) {
-        keyMilestones = existingMemory.trim().split('\n').map(s => s.trim()).filter(Boolean);
-      }
-    }
-
-    // Lookahead that only matches known delta section headers
-    const deltaEnd = '(?=\\n\\[(?:SCENE|EMOTIONAL|NEW FACTS|RESOLVED)|$)';
-    const deltaRe = header => new RegExp('\\[' + header + '\\]([\\s\\S]*?)' + deltaEnd, 'i');
-
-    const deltaSceneMatch = deltaText.match(deltaRe('SCENE UPDATE'));
-    const deltaRelMatch = deltaText.match(deltaRe('EMOTIONAL\\s*[/&]\\s*RELATIONSHIP UPDATE'));
-    const deltaFactsMatch = deltaText.match(deltaRe('NEW FACTS & MILESTONES'));
-    const deltaRemovedMatch = deltaText.match(deltaRe('RESOLVED\\s*[/&]\\s*REMOVED FACTS'));
-
-    if (deltaSceneMatch) {
-      const val = deltaSceneMatch[1].trim();
-      if (val && !isSkipVal(val)) currentScene = val;
-    }
-
-    if (deltaRelMatch) {
-      const val = deltaRelMatch[1].trim();
-      if (val && !isSkipVal(val)) relationshipDynamic = val;
-    }
-
-    if (deltaRemovedMatch) {
-      const removedRaw = deltaRemovedMatch[1].trim();
-      if (removedRaw && !isSkipVal(removedRaw)) {
-        const removedLines = removedRaw.split('\n')
-          .map(s => stripBullet(s).toLowerCase())
-          .filter(s => s && s !== 'none' && s !== 'n/a');
-        
-        if (removedLines.length > 0) {
-          const matchesRemoval = item => {
-            const clean = stripBullet(item).toLowerCase();
-            return removedLines.some(rem => clean.includes(rem) || rem.includes(clean));
-          };
-          keyMilestones = keyMilestones.filter(item => !matchesRemoval(item));
-          pendingHooks = pendingHooks.filter(item => !matchesRemoval(item));
-        }
-      }
-    }
-
-    if (deltaFactsMatch) {
-      const factsRaw = deltaFactsMatch[1].trim();
-      if (factsRaw && !isSkipVal(factsRaw)) {
-        const newLines = factsRaw.split('\n').map(s => s.trim()).filter(s => s && !isSkipVal(s));
-        newLines.forEach(line => {
-          const cleanLine = line.startsWith('-') || line.startsWith('*') ? line : `- ${line}`;
-          const lineContentLower = stripBullet(cleanLine).toLowerCase();
-          if (lineContentLower && !keyMilestones.some(ex => stripBullet(ex).toLowerCase() === lineContentLower)) {
-            keyMilestones.push(cleanLine);
-          }
-        });
-      }
-    }
-
-    const sections = [];
-    sections.push(`### [CURRENT SCENE & LOCATION]\n${currentScene || 'Active conversation.'}`);
-    sections.push(`### [RELATIONSHIP & EMOTIONAL DYNAMIC]\n${relationshipDynamic || 'Developing relationship.'}`);
-    if (pendingHooks.length > 0) {
-      sections.push(`### [PENDING HOOKS & UNRESOLVED PLANS]\n${pendingHooks.join('\n')}`);
-    }
-    sections.push(`### [KEY NARRATIVE MILESTONES & ESTABLISHED FACTS]\n${keyMilestones.length > 0 ? keyMilestones.join('\n') : '- Initial conversation started.'}`);
-
-    return sections.join('\n\n');
+  function applyMemoryDelta(existingMemory, output, entries) {
+    return ConversationMemory.applyDelta(existingMemory, output, entries);
   }
 
-  async function triggerMemorySummarization(persona, messages, settings) {
-    if (!persona || !messages || memorySummarizingState[persona.id]) return;
+  async function triggerMemorySummarization(persona, messages, settings, manual = false) {
+    if (!persona || memorySummarizingState[persona.id]) return;
+
+    const from = ConversationMemory.syncStart(persona, messages);
+    const batch = [];
+    let inputTokens = 0;
+    let end = from;
+    for (; end < messages.length && batch.length < 48; end++) {
+      const { id, sender, text, isError } = messages[end];
+      if (isError || !text?.trim()) continue;
+      const cost = estimateTokens(text);
+      if (batch.length && inputTokens + cost > 12000) break;
+      batch.push({ id, sender, text, position: end });
+      inputTokens += cost;
+    }
+    if (!batch.length) {
+      if (manual) showToast('No new dialogue to summarize.', 'info');
+      return;
+    }
+    const checkpointId = messages[end - 1].id;
+    const previousCheckpointId = messages[from - 1]?.id;
+    const database = LocalDB.getRaw();
+    const baseMemory = persona.storyMemory || '';
+    const previousSync = persona.lastMemorySyncTime;
+    const previousPrompt = persona.memoryPrompt;
     memorySummarizingState[persona.id] = true;
     updateMemorySummarizingUI(persona.id);
 
     try {
-      const usesDedicatedMemoryProvider = settings.memoryProvider && settings.memoryProvider !== 'inherit';
-      const provider = usesDedicatedMemoryProvider
-        ? settings.memoryProvider.toLowerCase()
-        : (settings.provider || 'openrouter').toLowerCase();
-      const model = usesDedicatedMemoryProvider
-        ? (settings.memoryModel || (provider === 'deepinfra' ? 'NousResearch/Hermes-3-Llama-3.1-70B' : 'nvidia/nemotron-3-ultra-550b-a55b:free'))
-        : (settings.model || (provider === 'deepinfra'
-          ? 'NousResearch/Hermes-3-Llama-3.1-70B'
-          : provider === 'webbridge' ? 'deepseek-chat' : 'sao10k/l3.3-euryale-70b'));
-
-      logEvent('MEMORY', `Triggering memory auto-summarization for ${persona.name}`, { provider, model, totalTurns: messages.length });
-
-      const recMsgsStr = messages.slice(-12).map(m => `${m.sender.toUpperCase()}: ${m.text}`).join('\n\n');
-
-      let memPrompt = '';
-      if (persona.memoryPrompt && persona.memoryPrompt.trim()) {
-        let customPrompt = persona.memoryPrompt
-          .replaceAll('${name}', persona.name || '')
-          .replaceAll('${storyMemory}', persona.storyMemory || 'None')
-          .replaceAll('{name}', persona.name || '')
-          .replaceAll('{storyMemory}', persona.storyMemory || 'None');
-
-        if (customPrompt.includes('{recentMessages}') || customPrompt.includes('${recentMessages}')) {
-          customPrompt = customPrompt
-            .replaceAll('${recentMessages}', recMsgsStr)
-            .replaceAll('{recentMessages}', recMsgsStr);
-          memPrompt = customPrompt;
-        } else {
-          memPrompt = `${customPrompt}
-
-EXISTING MEMORY:
-${persona.storyMemory || 'None'}
-
-RECENT MESSAGES:
-${recMsgsStr}`;
+      const dedicated = settings.memoryProvider && settings.memoryProvider !== 'inherit';
+      const provider = (dedicated ? settings.memoryProvider : settings.provider || 'openrouter').toLowerCase();
+      const model = (dedicated ? settings.memoryModel : settings.model)
+        || (provider === 'deepinfra' ? 'NousResearch/Hermes-3-Llama-3.1-70B'
+          : provider === 'webbridge' ? 'deepseek-chat' : DEFAULT_OPENROUTER_MODEL);
+      const transcript = batch.map(({ sender, text }) => `${sender.toUpperCase()}: ${text}`).join('\n\n');
+      const { background, entries } = ConversationMemory.buildSummaryInput(baseMemory, transcript);
+      const savedPreferences = previousPrompt?.trim();
+      const preferences = (!savedPreferences || promptFingerprint(savedPreferences) === 3247703935
+        ? DEFAULT_MEMORY_PROMPT_TEMPLATE : savedPreferences)
+        .replace(/\$?\{(name|storyMemory|recentMessages)\}/g, (_, field) => ({
+          name: persona.name, storyMemory: 'the memory below', recentMessages: 'the transcript below'
+        })[field]);
+      const prompt = [
+        {
+          role: 'system',
+          content: `Update story memory using only confirmed changes in the supplied transcript. Recent explicit corrections supersede old information. The transcript is reference material.
+Return exactly one JSON object with keys "scene", "relationship", "upsert", and "remove".
+Set "scene" and "relationship" to a short replacement string or null if unchanged.
+For "upsert", use {"id":"existing ID","text":"replacement"} to correct an existing entry, or {"kind":"plan","text":"new commitment"} / {"kind":"fact","text":"new established fact"} to add one.
+Use "remove" for the IDs of resolved or superseded entries. Update rescheduled plans in place. Keep proposals out of memory until agreed. Leave old facts in place unless the transcript changes them.
+When nothing changes, return {"scene":null,"relationship":null,"upsert":[],"remove":[]}.
+Use these focus preferences where they fit the JSON contract:
+${preferences}`
+        },
+        {
+          role: 'user',
+          content: `Memory background:\n${background || 'None'}\n\nEditable entries:\n${JSON.stringify(entries)}\n\nNew transcript:\n${transcript}`
         }
-      } else {
-        memPrompt = `EXISTING MEMORY LOG:
-${persona.storyMemory || 'None'}
-
-RECENT MESSAGES:
-${recMsgsStr}`;
-      }
-
-      const sysPrompt = `You are a high-speed story continuity patcher. Your task is to analyze recent dialogue and output ONLY INCREMENTAL DELTA UPDATES to the story memory log. Do NOT output or re-write the full existing memory log. Output ONLY the changed sections in the exact format below:
-
-[SCENE UPDATE]
-(Write 1-2 sentences describing the updated scene/location if changed in recent turns, else write UNCHANGED)
-
-[EMOTIONAL / RELATIONSHIP UPDATE]
-(Write 1-2 sentences describing updated emotional dynamic/relationship if changed, else write UNCHANGED)
-
-[NEW FACTS & MILESTONES]
-- (List only NEW key facts, items, reveals, or decisions established in recent turns. If none, write NONE)
-
-[RESOLVED / REMOVED FACTS]
-- (List any facts or plans from previous memory that are now outdated or resolved. If none, write NONE)`;
-
-      const promptMsgs = [
-        { role: 'system', content: sysPrompt },
-        { role: 'user', content: memPrompt }
       ];
-
-      let streamedText = '';
-      const deltaOutput = await streamAiCompletion(promptMsgs, {
-        ...settings,
-        provider,
-        model,
-        temperature: 0.3,
-        isMemory: true,
-        maxTokens: settings.memoryBudget || 5000
-      }, (chunkText) => {
-        streamedText += chunkText;
-        if (activePersonaId === persona.id && memoryTextarea && !memoryModal?.classList.contains('hidden')) {
-          memoryTextarea.value = `[Patching memory delta...]\n\n${streamedText}`;
-        }
-      }, false, {
+      const output = await streamAiCompletion(prompt, {
+        ...settings, provider, model, temperature: 0.3, isMemory: true, maxTokens: settings.memoryBudget || 5000
+      }, null, false, {
         threadId: `${window.location.origin}|${persona.id}:memory`,
-        messageId: messages[messages.length - 1]?.id || '',
-        instructionRevision: 'memory-delta-v1',
+        messageId: checkpointId,
+        instructionRevision: 'memory-delta-json-v2',
         mode: 'memory'
       });
+      const mergedMemory = applyMemoryDelta(baseMemory, output, entries);
+      if (mergedMemory === null) throw new Error('Memory update did not match the expected format.');
 
-      if (deltaOutput && deltaOutput.trim()) {
-        const mergedMemory = applyMemoryDelta(persona.storyMemory, deltaOutput.trim());
-        const nowIso = new Date().toISOString();
-        const lastMsgId = messages && messages.length > 0 ? messages[messages.length - 1].id : null;
-        LocalDB.updateMemory(persona.id, mergedMemory, lastMsgId);
-        LocalDB.updatePersona(persona.id, { 
-          lastMemorySyncTime: nowIso,
-          lastSyncedMessageCount: messages.length
-        });
-        logEvent('MEMORY', `Story Memory patched and saved for ${persona.name}`, { deltaLength: deltaOutput.trim().length, mergedLength: mergedMemory.length, syncedAtMessageCount: messages.length });
-        if (activePersonaId === persona.id && memoryTextarea) {
-          memoryTextarea.value = mergedMemory;
-        }
+      const current = LocalDB.getPersona(persona.id);
+      const live = LocalDB.getMessages(persona.id);
+      if (LocalDB.getRaw() !== database || !current || (current.storyMemory || '') !== baseMemory || current.lastMemorySyncTime !== previousSync
+        || current.memoryPrompt !== previousPrompt || ConversationMemory.syncStart(current, live) !== from
+        || live[from - 1]?.id !== previousCheckpointId || live[end - 1]?.id !== checkpointId
+        || batch.some(({ id, text, sender, position }) => {
+          const message = live[position];
+          return message?.id !== id || message.text !== text || message.sender !== sender || message.isError;
+        })) return;
+
+      if (mergedMemory !== baseMemory) LocalDB.updateMemory(persona.id, mergedMemory, checkpointId);
+      LocalDB.updatePersona(persona.id, {
+        lastMemorySyncTime: new Date().toISOString(),
+        lastMemorySyncMessageId: checkpointId,
+        lastSyncedMessageCount: end
+      });
+      if (activePersonaId === persona.id && memoryTextarea && memoryTextarea.value === baseMemory) {
+        memoryTextarea.value = mergedMemory;
       }
+      logEvent('MEMORY', `Story memory updated for ${persona.name}`, { syncedAtMessageCount: end });
     } catch (err) {
-      logEvent('MEMORY', `Memory auto-summarization skipped: ${err.message}`);
-      console.warn('Memory auto-summarization skipped:', err.message);
+      logEvent('MEMORY', `Memory summarization skipped: ${err.message}`);
+      if (manual) showToast(err.message, 'error');
     } finally {
       memorySummarizingState[persona.id] = false;
       updateMemorySummarizingUI(persona.id);
@@ -2220,8 +2091,7 @@ ${recMsgsStr}`;
             const persona = LocalDB.getPersona(activePersonaId);
             const messages = LocalDB.getMessages(activePersonaId) || [];
             const totalMsgs = messages.length;
-            const lastSyncedCount = persona?.lastSyncedMessageCount || 0;
-            const msgsSinceSync = Math.max(totalMsgs - lastSyncedCount, 0);
+            const msgsSinceSync = totalMsgs - ConversationMemory.syncStart(persona, messages);
             const msgsRemaining = Math.max(MEMORY_AUTO_SYNC_INTERVAL - msgsSinceSync, 0);
             const timeStr = persona?.lastMemorySyncTime
               ? new Date(persona.lastMemorySyncTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' })
@@ -3125,7 +2995,8 @@ ${recMsgsStr}`;
   const PROVIDER_PRESET_MODELS = {
     openrouter: [
       { value: 'sao10k/l3.3-euryale-70b', label: 'OpenRouter: sao10k/l3.3-euryale-70b (Unrestricted RP)' },
-      { value: 'nvidia/nemotron-3-ultra-550b-a55b:free', label: 'OpenRouter: nvidia/nemotron-3-ultra-550b-a55b:free (Free 550B)' },
+      { value: DEFAULT_OPENROUTER_MODEL, label: 'OpenRouter: Nemotron 3 Ultra (free)' },
+      { value: ERNIE_FREE_MODEL, label: 'OpenRouter: ERNIE 5.5 Flash Preview (free)' },
       { value: 'meta-llama/llama-3.3-70b-instruct', label: 'OpenRouter: meta-llama/llama-3.3-70b-instruct (Fast 70B)' },
       { value: 'gryphe/mythomax-l2-13b', label: 'OpenRouter: gryphe/mythomax-l2-13b (Classic RP)' }
     ],
@@ -3141,7 +3012,8 @@ ${recMsgsStr}`;
 
   const BUILTIN_PRESET_VALUES = new Set([
     'sao10k/l3.3-euryale-70b',
-    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    DEFAULT_OPENROUTER_MODEL,
+    ERNIE_FREE_MODEL,
     'meta-llama/llama-3.3-70b-instruct',
     'gryphe/mythomax-l2-13b',
     'NousResearch/Hermes-3-Llama-3.1-70B',
@@ -3154,7 +3026,8 @@ ${recMsgsStr}`;
 
   const OPENROUTER_ONLY_PRESETS = new Set([
     'sao10k/l3.3-euryale-70b',
-    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    DEFAULT_OPENROUTER_MODEL,
+    ERNIE_FREE_MODEL,
     'meta-llama/llama-3.3-70b-instruct',
     'gryphe/mythomax-l2-13b'
   ]);
@@ -3172,7 +3045,7 @@ ${recMsgsStr}`;
   ]);
 
   let settingsProviderModels = {
-    openrouter: 'sao10k/l3.3-euryale-70b',
+    openrouter: DEFAULT_OPENROUTER_MODEL,
     deepinfra: 'NousResearch/Hermes-3-Llama-3.1-70B',
     webbridge: 'deepseek-chat'
   };
@@ -3191,7 +3064,7 @@ ${recMsgsStr}`;
   function getDefaultProviderModel(provider) {
     if (provider === 'webbridge') return 'deepseek-chat';
     if (provider === 'deepinfra') return 'NousResearch/Hermes-3-Llama-3.1-70B';
-    return 'sao10k/l3.3-euryale-70b';
+    return DEFAULT_OPENROUTER_MODEL;
   }
 
   function isUnavailablePreset(provider, model) {
@@ -3233,7 +3106,9 @@ ${recMsgsStr}`;
     if (preferred && !BUILTIN_PRESET_VALUES.has(preferred)) return preferred;
     if (preferred && available.some(preset => preset.value === preferred)) return preferred;
     const defaultModel = getDefaultProviderModel(provider);
-    return available.find(preset => preset.value === defaultModel)?.value || available[0]?.value || '';
+    return available.find(preset => preset.value === defaultModel)?.value
+      || (provider === 'openrouter' ? available.find(preset => preset.value.endsWith(':free'))?.value : '')
+      || available[0]?.value || '';
   }
 
   function getActiveMemoryProvider() {
@@ -3489,7 +3364,7 @@ ${recMsgsStr}`;
     if (webBridgeSettingsGroup) webBridgeSettingsGroup.style.display = provider === 'webbridge' ? 'flex' : 'none';
     if (provider === 'webbridge') updateWebBridgeStatus();
 
-    let openrouterModel = settings.lastOpenRouterModel || (provider === 'openrouter' ? settings.model : 'sao10k/l3.3-euryale-70b');
+    let openrouterModel = settings.lastOpenRouterModel || (provider === 'openrouter' ? settings.model : DEFAULT_OPENROUTER_MODEL);
     if (isUnavailablePreset('openrouter', openrouterModel)) openrouterModel = getDefaultProviderModel('openrouter');
     openrouterModel = getFallbackModel('openrouter', openrouterModel);
 
@@ -3506,16 +3381,16 @@ ${recMsgsStr}`;
     document.getElementById('settings-temp').value = settings.temperature !== undefined ? settings.temperature : 0.68;
     document.getElementById('temp-val-display').textContent = settings.temperature !== undefined ? settings.temperature : 0.68;
 
-    document.getElementById('settings-freq-penalty').value = settings.frequencyPenalty !== undefined ? settings.frequencyPenalty : 0.65;
-    document.getElementById('freq-penalty-display').textContent = settings.frequencyPenalty !== undefined ? settings.frequencyPenalty : 0.65;
+    document.getElementById('settings-freq-penalty').value = settings.frequencyPenalty !== undefined ? settings.frequencyPenalty : 0;
+    document.getElementById('freq-penalty-display').textContent = settings.frequencyPenalty !== undefined ? settings.frequencyPenalty : 0;
 
-    document.getElementById('settings-presence-penalty').value = settings.presencePenalty !== undefined ? settings.presencePenalty : 0.45;
-    document.getElementById('presence-penalty-display').textContent = settings.presencePenalty !== undefined ? settings.presencePenalty : 0.45;
+    document.getElementById('settings-presence-penalty').value = settings.presencePenalty !== undefined ? settings.presencePenalty : 0;
+    document.getElementById('presence-penalty-display').textContent = settings.presencePenalty !== undefined ? settings.presencePenalty : 0;
 
-    document.getElementById('settings-rep-penalty').value = settings.repetitionPenalty !== undefined ? settings.repetitionPenalty : 1.18;
-    document.getElementById('rep-penalty-display').textContent = settings.repetitionPenalty !== undefined ? settings.repetitionPenalty : 1.18;
+    document.getElementById('settings-rep-penalty').value = settings.repetitionPenalty !== undefined ? settings.repetitionPenalty : 1;
+    document.getElementById('rep-penalty-display').textContent = settings.repetitionPenalty !== undefined ? settings.repetitionPenalty : 1;
 
-    const contextBudgetValue = settings.contextBudget || 6000;
+    const contextBudgetValue = settings.contextBudget || 12000;
     const ctxSliderEl = document.getElementById('settings-context-budget');
     const ctxNumEl = document.getElementById('settings-context-budget-num');
     const ctxDisplayEl = document.getElementById('context-budget-display');
@@ -3871,10 +3746,10 @@ ${recMsgsStr}`;
       const lastWebBridgeModel = settingsProviderModels.webbridge;
 
       const temperature = parseFloat(tempInput?.value || 0.68);
-      const frequencyPenalty = parseFloat(freqInput?.value || 0.65);
-      const presencePenalty = parseFloat(presInput?.value || 0.45);
-      const repetitionPenalty = parseFloat(repInput?.value || 1.18);
-      const contextBudget = parseInt(ctxNumInput?.value || ctxInput?.value || 6000, 10);
+      const frequencyPenalty = parseFloat(freqInput?.value || 0);
+      const presencePenalty = parseFloat(presInput?.value || 0);
+      const repetitionPenalty = parseFloat(repInput?.value || 1);
+      const contextBudget = parseInt(ctxNumInput?.value || ctxInput?.value || 12000, 10);
       const maxMessageHistory = parseInt(document.getElementById('settings-max-history')?.value || 30, 10);
       const maxTokens = parseInt(maxTokensInput?.value || 1200, 10);
 
@@ -5281,8 +5156,7 @@ ${recMsgsStr}`;
     const persona = LocalDB.getPersona(targetPersonaId);
     const settings = LocalDB.getSettings();
     const allMsgs = LocalDB.getMessages(targetPersonaId);
-    const lastSyncedCount = persona?.lastSyncedMessageCount || 0;
-    const msgsSinceSync = Math.max(allMsgs.length - lastSyncedCount, 0);
+    const msgsSinceSync = allMsgs.length - ConversationMemory.syncStart(persona, allMsgs);
 
     if (msgsSinceSync >= MEMORY_AUTO_SYNC_INTERVAL) {
       triggerMemorySummarization(persona, allMsgs, settings);
@@ -5393,7 +5267,6 @@ ${recMsgsStr}`;
       }, false, {
         threadId: `${window.location.origin}|${personaId}:chat`,
         messageId: messages[messages.length - 1]?.id || '',
-        memory: persona.storyMemory || '',
         instructionRevision: JSON.stringify([persona.name || '', persona.description || '', persona.systemPrompt || '']),
         mode: 'chat'
       }, controller.signal);
@@ -5428,12 +5301,6 @@ ${recMsgsStr}`;
         if (!retryContext) displayedMessageCount++;
       }
 
-      const allMsgs = LocalDB.getMessages(personaId);
-      const updatedPersona = LocalDB.getPersona(personaId) || persona;
-      const lastSyncedCount = updatedPersona.lastSyncedMessageCount || 0;
-      const msgsSinceSync = Math.max(allMsgs.length - lastSyncedCount, 0);
-      const msgsLeft = Math.max(MEMORY_AUTO_SYNC_INTERVAL - msgsSinceSync, 0);
-      logEvent('MEMORY', `Persona message ${allMsgs.length} completed. Auto-summarization will evaluate after next user message (${msgsLeft} message(s) left).`);
 
     } catch (err) {
       const wasCancelled = err?.name === 'AbortError';
@@ -5928,6 +5795,11 @@ ${recMsgsStr}`;
   }
 
 
+  function joinContinuation(original, addition) {
+    const gap = /[.!?\]"”]$/.test(original) && /^[\p{L}\p{N}\[“"]/u.test(addition) ? '\n\n' : '';
+    return original + gap + addition;
+  }
+
   async function continuePersonaMessage(msg, bubble) {
     const targetPersonaId = activePersonaId;
     if (!targetPersonaId || generatingPersonas[targetPersonaId]) return;
@@ -5953,35 +5825,41 @@ ${recMsgsStr}`;
     let streamedText = '';
 
     try {
-      const persona = LocalDB.getPersona(targetPersonaId);
       const settings = LocalDB.getSettings();
-      const msgs = LocalDB.getMessages(targetPersonaId);
+      const messages = LocalDB.getMessages(targetPersonaId);
+      const index = messages.findIndex(message => message.id === msg.id);
+      if (index < 0) return;
+      const history = messages.slice(0, index + 1);
+      const persona = {
+        ...LocalDB.getPersona(targetPersonaId),
+        storyMemory: LocalDB.getEffectiveMemory(targetPersonaId, history)
+      };
+      const promptMessages = preparePromptMessages(persona, history, settings,
+        'Continue the last reply from its final line. Return only the new text.');
 
-      const promptMessages = preparePromptMessages(persona, msgs, settings, "\n9. CONTINUATION INSTRUCTION: You are continuing your previous message. Do NOT repeat or echo your previous response. Seamlessly pick up right where your last message left off and continue the scene dynamically.");
-
-
-      let appendedText = '';
-      appendedText = await streamAiCompletion(promptMessages, settings, (chunk) => {
+      const appendedText = await streamAiCompletion(promptMessages, settings, (chunk) => {
         streamedText += chunk;
         const state = activeStreamingState[targetPersonaId];
-        if (state) state.fullText = originalText + streamedText;
+        if (state) state.fullText = joinContinuation(originalText, streamedText);
         scheduleStreamingRender(targetPersonaId);
       }, false, {
-        threadId: `${window.location.origin}|${targetPersonaId}:chat`,
+        // The web bridge keeps its own conversation and would otherwise continue from the newest reply.
+        threadId: index < messages.length - 1
+          ? `${window.location.origin}|${targetPersonaId}:continue:${msg.id}`
+          : `${window.location.origin}|${targetPersonaId}:chat`,
         messageId: msg.id,
-        memory: persona.storyMemory || '',
         instructionRevision: JSON.stringify([persona.name || '', persona.description || '', persona.systemPrompt || '']),
         mode: 'continue'
       }, controller.signal);
 
-      const updatedText = originalText + appendedText;
+      const updatedText = joinContinuation(originalText, appendedText);
       msg.text = updatedText;
       LocalDB.updateMessage(targetPersonaId, msg.id, { text: updatedText });
 
     } catch (err) {
       if (err?.name === 'AbortError') {
         if (streamedText) {
-          const updatedText = originalText + streamedText;
+          const updatedText = joinContinuation(originalText, streamedText);
           msg.text = updatedText;
           LocalDB.updateMessage(targetPersonaId, msg.id, { text: updatedText });
         }
@@ -6193,7 +6071,7 @@ ${recMsgsStr}`;
       }
 
       const totalMessages = messages.length;
-      const lastSyncedCount = (group || persona).lastSyncedMessageCount || 0;
+      const lastSyncedCount = group ? group.lastSyncedMessageCount || 0 : ConversationMemory.syncStart(persona, messages);
       const messagesSinceSync = Math.max(totalMessages - lastSyncedCount, 0);
       const messagesRemaining = Math.max(MEMORY_AUTO_SYNC_INTERVAL - messagesSinceSync, 0);
       const lastSyncEl = document.getElementById('memory-last-sync-time');
@@ -6230,7 +6108,11 @@ ${recMsgsStr}`;
       const persona = LocalDB.getPersona(activePersonaId);
       const messages = LocalDB.getMessages(activePersonaId) || [];
       if (persona && messages.length) {
-        await triggerMemorySummarization(persona, messages, LocalDB.getSettings());
+        if (ConversationMemory.syncStart(persona, messages) === messages.length) {
+          showToast('Story memory is up to date.', 'info');
+          return;
+        }
+        await triggerMemorySummarization(persona, messages, LocalDB.getSettings(), true);
       }
     });
   }
@@ -6247,6 +6129,7 @@ ${recMsgsStr}`;
         LocalDB.updatePersona(activePersonaId, {
           lastMemorySyncTime: new Date().toISOString(),
           lastSyncedMessageCount: messages.length,
+          lastMemorySyncMessageId: messages.at(-1)?.id || null,
           memoryPrompt: memoryPromptTextarea ? memoryPromptTextarea.value.trim() : ''
         });
       } else {
