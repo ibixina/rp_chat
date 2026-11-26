@@ -3364,19 +3364,16 @@ ${preferences}`
     if (webBridgeSettingsGroup) webBridgeSettingsGroup.style.display = provider === 'webbridge' ? 'flex' : 'none';
     if (provider === 'webbridge') updateWebBridgeStatus();
 
-    let openrouterModel = settings.lastOpenRouterModel || (provider === 'openrouter' ? settings.model : DEFAULT_OPENROUTER_MODEL);
-    if (isUnavailablePreset('openrouter', openrouterModel)) openrouterModel = getDefaultProviderModel('openrouter');
-    openrouterModel = getFallbackModel('openrouter', openrouterModel);
-
-    let deepinfraModel = settings.lastDeepInfraModel || (provider === 'deepinfra' ? settings.model : 'NousResearch/Hermes-3-Llama-3.1-70B');
-    if (isUnavailablePreset('deepinfra', deepinfraModel)) deepinfraModel = getDefaultProviderModel('deepinfra');
-    deepinfraModel = getFallbackModel('deepinfra', deepinfraModel);
-
-    let webBridgeModel = settings.lastWebBridgeModel || (provider === 'webbridge' ? settings.model : 'deepseek-chat');
-    if (isUnavailablePreset('webbridge', webBridgeModel)) webBridgeModel = getDefaultProviderModel('webbridge');
-    webBridgeModel = getFallbackModel('webbridge', webBridgeModel);
-
-    setModelUI(settingsProviderModels[provider] || getDefaultProviderModel(provider));
+    const savedModels = {
+      openrouter: settings.lastOpenRouterModel,
+      deepinfra: settings.lastDeepInfraModel,
+      webbridge: settings.lastWebBridgeModel
+    };
+    savedModels[provider] = settings.model || savedModels[provider];
+    for (const [candidate, model] of Object.entries(savedModels)) {
+      settingsProviderModels[candidate] = getFallbackModel(candidate, model);
+    }
+    setModelUI(settingsProviderModels[provider]);
 
     document.getElementById('settings-temp').value = settings.temperature !== undefined ? settings.temperature : 0.68;
     document.getElementById('temp-val-display').textContent = settings.temperature !== undefined ? settings.temperature : 0.68;
@@ -3733,7 +3730,7 @@ ${preferences}`
 
   // Settings Save Listener
   if (btnSaveSettings) {
-    btnSaveSettings.addEventListener('click', () => {
+    btnSaveSettings.addEventListener('click', async () => {
       const openrouterKey = document.getElementById('settings-openrouter-key')?.value.trim() || '';
       const deepinfraKey = document.getElementById('settings-deepinfra-key')?.value.trim() || '';
       const webBridgeKind = document.getElementById('settings-web-bridge-kind')?.value || 'deepseek';
@@ -3795,6 +3792,7 @@ ${preferences}`
         memoryBudget
       });
 
+      await LocalDB.flushPendingSave();
       showToast('Settings saved successfully!');
       hideModal(settingsModal);
     });
