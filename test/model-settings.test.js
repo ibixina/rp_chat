@@ -43,7 +43,14 @@ function restoreSettings(settings) {
     loadSettingsIntoUI();
     this.models = settingsProviderModels;
   `, context);
-  return { visible: getElementById('settings-model-preset').value, remembered: context.models };
+  return {
+    visible: getElementById('settings-model-preset').value,
+    customModel: getElementById('settings-model-custom').value,
+    lmstudioUrl: getElementById('settings-lmstudio-url').value,
+    lmstudioActive: getElementById('card-lmstudio').classList.contains('active'),
+    memLmstudioActive: getElementById('card-mem-lmstudio').classList.contains('active'),
+    remembered: context.models
+  };
 }
 
 test('reloading settings displays the saved chat model and restores inactive provider choices', () => {
@@ -59,4 +66,22 @@ test('the restored model matches the active inference model when the remembered 
     provider: 'openrouter', model: ernie, lastOpenRouterModel: nemotron
   });
   assert.equal(visible, ernie);
+});
+
+test('reloading settings restores LM Studio URL, provider model, and memory route', () => {
+  const { visible, customModel, lmstudioUrl, lmstudioActive, memLmstudioActive, remembered } = restoreSettings({
+    provider: 'lmstudio',
+    model: 'qwen2.5-32b-instruct',
+    lmstudioUrl: 'http://100.64.0.10:1234/v1',
+    lastLmStudioModel: 'qwen2.5-32b-instruct',
+    memoryProvider: 'lmstudio',
+    memoryModel: 'local-model',
+    lastMemLmStudioModel: 'local-model'
+  });
+  assert.equal(visible, 'custom');
+  assert.equal(customModel, 'qwen2.5-32b-instruct');
+  assert.equal(lmstudioUrl, 'http://100.64.0.10:1234/v1');
+  assert.equal(lmstudioActive, true);
+  assert.equal(memLmstudioActive, true);
+  assert.equal(remembered.lmstudio, 'qwen2.5-32b-instruct');
 });

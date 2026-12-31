@@ -381,7 +381,25 @@
               <div class="provider-title"><i class="fa-solid fa-window-restore"></i> Web Chat Bridge</div>
               <div class="provider-desc">Use your signed-in Gemini or DeepSeek tab through the browser extension.</div>
             </label>
+            <label class="provider-card" id="card-lmstudio">
+              <input type="radio" name="provider" value="lmstudio" style="display:none;">
+              <div class="provider-title"><i class="fa-solid fa-server"></i> LM Studio</div>
+              <div class="provider-desc">Connect to a local or Tailscale OpenAI-compatible LM Studio server.</div>
+            </label>
           </div>
+        </div>
+
+        <div class="form-group" id="lmstudio-settings-group" style="display: none; padding: 12px; border: 1px solid var(--border-color); border-radius: 8px; gap: 8px;">
+          <label for="settings-lmstudio-url" style="margin-bottom: 0;">LM Studio Server URL (Local or Tailscale)</label>
+          <input type="text" id="settings-lmstudio-url" placeholder="http://100.x.y.z:1234/v1" class="form-control" autocomplete="off">
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <input type="password" id="settings-lmstudio-key" placeholder="Optional API key (leave blank if disabled)" class="form-control" autocomplete="off" style="flex: 1;">
+            <button type="button" class="btn btn-secondary" id="btn-fetch-lmstudio-models" style="white-space: nowrap; font-size: 12px; padding: 8px 12px;">
+              <i class="fa-solid fa-rotate"></i> Fetch Models
+            </button>
+          </div>
+          <span id="lmstudio-status" style="display: block; font-size: 11px; color: var(--text-muted);">Supports Tailscale IP (http://100.x.y.z:1234/v1), MagicDNS, or HTTPS via tailscale serve.</span>
+          <span style="display: block; font-size: 11px; color: var(--text-muted);">In LM Studio, enable <strong>Serve on Local Network</strong> and <strong>Enable CORS</strong>. If opening this app over <code>https://</code>, use an <code>https://</code> Tailscale URL (e.g. <code>tailscale serve</code>) to avoid browser mixed-content blocks.</span>
         </div>
 
         <div class="form-group" id="web-bridge-settings-group" style="display: none; padding: 12px; border: 1px solid var(--border-color); border-radius: 8px;">
@@ -472,20 +490,24 @@
           </label>
           <div class="form-group" style="margin-bottom: 12px;">
             <label style="font-size: 12px; color: var(--text-muted);">Summarization Route</label>
-            <div class="provider-options-grid" style="grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 4px;">
+            <div class="provider-options-grid" style="grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 6px; margin-top: 4px;">
               <div class="provider-card active" id="card-mem-inherit" style="padding: 10px; text-align: center; cursor: pointer;">
-                <div class="provider-title" style="font-size: 12px;"><i class="fa-solid fa-link"></i> Same as Chat</div>
+                <div class="provider-title" style="font-size: 12px; justify-content: center;"><i class="fa-solid fa-link"></i> Same as Chat</div>
               </div>
               <div class="provider-card" id="card-mem-openrouter" style="padding: 10px; text-align: center; cursor: pointer;">
-                <div class="provider-title" style="font-size: 12px;"><i class="fa-solid fa-globe"></i> OpenRouter</div>
+                <div class="provider-title" style="font-size: 12px; justify-content: center;"><i class="fa-solid fa-globe"></i> OpenRouter</div>
               </div>
               <div class="provider-card" id="card-mem-deepinfra" style="padding: 10px; text-align: center; cursor: pointer;">
-                <div class="provider-title" style="font-size: 12px;"><i class="fa-solid fa-bolt"></i> DeepInfra</div>
+                <div class="provider-title" style="font-size: 12px; justify-content: center;"><i class="fa-solid fa-bolt"></i> DeepInfra</div>
+              </div>
+              <div class="provider-card" id="card-mem-lmstudio" style="padding: 10px; text-align: center; cursor: pointer;">
+                <div class="provider-title" style="font-size: 12px; justify-content: center;"><i class="fa-solid fa-server"></i> LM Studio</div>
               </div>
             </div>
           </div>
 
           <div class="form-group" id="group-memory-model" style="display: none;">
+            <span id="lmstudio-memory-note" style="display: none; font-size: 11px; color: var(--text-muted); margin-bottom: 6px;">Uses the LM Studio Server URL and optional API key configured above.</span>
             <label for="settings-memory-model-preset" style="font-size: 12px;">Memory Model Engine</label>
             <select id="settings-memory-model-preset" class="form-control" style="margin-bottom: 4px;">
               <option value="nvidia/nemotron-3-ultra-550b-a55b:free">Nemotron 3 Ultra (free)</option>

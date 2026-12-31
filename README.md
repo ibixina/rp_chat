@@ -1,6 +1,6 @@
 # Persona Chat
 
-WhatsApp/Signal-style roleplay messenger with AI personas. Each contact is a character with its own system prompt, persistent story memory, and generation settings. Chat is streamed live from OpenRouter, DeepInfra, or signed-in Gemini/DeepSeek web tabs through the companion browser extension.
+WhatsApp/Signal-style roleplay messenger with AI personas. Each contact is a character with its own system prompt, persistent story memory, and generation settings. Chat is streamed live from OpenRouter, DeepInfra, an OpenAI-compatible LM Studio server (local or over Tailscale), or signed-in Gemini/DeepSeek web tabs through the companion browser extension.
 
 The app is fully client-side and can be hosted on GitHub Pages. Persona data, chats, settings, and API keys remain in the browser's IndexedDB; the extension leaves Gemini/DeepSeek login cookies inside their provider tabs.
 
@@ -15,7 +15,7 @@ The app is fully client-side and can be hosted on GitHub Pages. Persona data, ch
 - **Realistic group chats** — create groups from existing characters, manage membership, reply to any message, and get a relevance-selected subset of in-character responses instead of an every-character pile-on
 - **Regenerate with instruction** — retry any AI response, optionally with a custom steering instruction (e.g. "be more sarcastic"); streaming overwrite replaces the old bubble in place
 - **Model library management** — remove unwanted preset or custom models from the selectors, restore preset models, and automatically fall back to an available preset when the active model is removed
-- **Three provider routes, any model string** — OpenRouter, DeepInfra, or signed-in Gemini/DeepSeek web tabs through the browser extension; the memory engine can inherit the persona route or use a separate API provider
+- **Four provider routes, any model string** — OpenRouter, DeepInfra, LM Studio (local or Tailscale OpenAI-compatible server), or signed-in Gemini/DeepSeek web tabs through the browser extension; the memory engine can inherit the persona route or use a separate API provider
 - **Full generation controls** — temperature, frequency/presence/repetition penalties, context budget, max message history, max output tokens
 - **Multi-device E2EE sync** — QR code or link pairing; all data is AES-GCM encrypted in the browser before it leaves the device
 - **Export / import** — full app backup JSON, per-chat JSON export, persona/chat JSON import, restore; reset storage
@@ -53,6 +53,19 @@ OpenRouter defaults to the free `nvidia/nemotron-3-ultra-550b-a55b:free` on a fr
 5. Open a personal chat, or use the group button to select at least two existing characters and create a group chat.
 
 Provider API keys are stored in IndexedDB and sent only to the selected provider. The extension does not copy provider login cookies into Persona Chat.
+
+### Using LM Studio over Tailscale
+
+1. In LM Studio, start the **Local Server** (OpenAI-compatible API, default port `1234`), and enable both **Serve on Local Network** and **Enable CORS**.
+2. In Persona Chat, open **AI Provider & Model Settings** and select **LM Studio** (for chat and/or memory summarization).
+3. Enter your Tailscale server URL — for example:
+   - Tailscale IP: `http://100.x.y.z:1234/v1` (bare `100.x.y.z:1234` is normalized automatically)
+   - MagicDNS: `http://your-machine.your-tailnet.ts.net:1234/v1`
+   - HTTPS via `tailscale serve`: `https://your-machine.your-tailnet.ts.net/v1`
+4. Leave the API key blank unless authentication is enabled in LM Studio.
+5. Click **Fetch Models** to pull loaded model IDs directly from `${baseUrl}/models` into the selector.
+
+> **Mixed-content note:** If you open Persona Chat over `https://` (such as GitHub Pages), browsers block plain `http://` requests to a Tailscale IP. Expose LM Studio over HTTPS with `tailscale serve` (e.g. `tailscale serve --bg 1234`), run Persona Chat locally over `http://`, or self-host the included Node server (`server.js`).
 
 ### Using Gemini or DeepSeek web access
 
@@ -98,7 +111,7 @@ Open `http://localhost:3000`.
 `server.js` (Express) mirrors the AI routes server-side — useful when you want inference and avatar uploads handled by a backend instead of the browser, and the API keys kept out of the page. It also serves the static files.
 
 ```bash
-cp .env.example .env   # set DEEPINFRA_API_KEY, PORT
+cp .env.example .env   # set DEEPINFRA_API_KEY (or LMSTUDIO_BASE_URL), PORT
 npm install
 npm start              # serves app + /api routes, stores server data in data/db.json
 ```

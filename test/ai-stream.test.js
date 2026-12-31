@@ -168,3 +168,66 @@ test('the Gemini extension forwards the HTTP response reason using its configure
   assert.match(sent[0].message, /HTTP 429/);
   assert.match(sent[0].message, /Daily request limit reached for this model/);
 });
+
+test('normalizeLmStudioBaseUrl handles bare Tailscale addresses and full endpoints', () => {
+  const context = vm.createContext({ URL, TextDecoder, ProviderErrors, window: { location: { origin: 'http://localhost' } }, logEvent() {} });
+  vm.runInContext(`${streamSource}\nthis.normalize = normalizeLmStudioBaseUrl;`, context);
+  assert.equal(context.normalize('100.64.0.10:1234'), 'http://100.64.0.10:1234/v1');
+  assert.equal(context.normalize('http://100.64.0.10:1234/'), 'http://100.64.0.10:1234/v1');
+  assert.equal(context.normalize('https://host.tailnet.ts.net/v1/chat/completions'), 'https://host.tailnet.ts.net/v1');
+  assert.equal(context.normalize('https://host.tailnet.ts.net/lmstudio'), 'https://host.tailnet.ts.net/lmstudio/v1');
+  assert.equal(context.normalize(''), '');
+  assert.throws(() => context.normalize('ftp://100.64.0.10:1234'), /http:\/\/ or https:\/\//);
+});
+
+test('LM Studio requests use normalized Tailscale URL, optional auth, and never leak cloud API keys', async () => {
+  const calls = [];
+  const encoder = new TextEncoder();
+  const context = vm.createContext({
+    URL, TextDecoder, ProviderErrors, window: { location: { origin: 'http://localhost', protocol: 'http:' } }, logEvent() {},
+    fetch: async (url, init) => {
+      calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(textEvent('Hello from LM Studio') + '\n'));
+          controller.enqueue(encoder.encode('data: [DONE]\n'));
+          controller.close();
+        }
+      }), { status: 200 });
+    }
+  });
+  vm.runInContext(`${streamSource}\nthis.complete = streamAiCompletion;`, context);
+
+  const reply = await context.complete(
+    [{ role: 'user', content: 'Hi' }],
+    { provider: 'lmstudio', lmstudioUrl: '100.64.0.10:1234', model: 'qwen2.5-32b', openrouterKey: 'sk-secret', deepinfraKey: 'di-secret' },
+    () => {},
+    true
+  );
+  assert.equal(reply, 'Hello from LM Studio');
+  assert.equal(calls[0].url, 'http://100.64.0.10:1234/v1/chat/completions');
+  assert.equal(calls[0].headers.Authorization, undefined);
+  assert.equal(calls[0].headers['HTTP-Referer'], undefined);
+  assert.equal(calls[0].body.model, 'qwen2.5-32b');
+
+  await context.complete(
+    [{ role: 'user', content: 'Hi again' }],
+    { provider: 'lmstudio', lmstudioUrl: 'https://box.tailnet.ts.net/v1', lmstudioKey: 'lms-token', model: 'qwen2.5-32b' },
+    () => {},
+    true
+  );
+  assert.equal(calls[1].url, 'https://box.tailnet.ts.net/v1/chat/completions');
+  assert.equal(calls[1].headers.Authorization, 'Bearer lms-token');
+});
+
+test('LM Studio mixed-content network failures explain HTTPS Tailscale setup', async () => {
+  const context = vm.createContext({
+    URL, TextDecoder, ProviderErrors, window: { location: { origin: 'https://ibixina.github.io', protocol: 'https:' } }, logEvent() {},
+    fetch: async () => { throw new TypeError('Failed to fetch'); }
+  });
+  vm.runInContext(`${streamSource}\nthis.complete = streamAiCompletion;`, context);
+  await assert.rejects(
+    context.complete([{ role: 'user', content: 'Hi' }], { provider: 'lmstudio', lmstudioUrl: 'http://100.64.0.10:1234/v1' }, () => {}, true),
+    /tailscale serve/i
+  );
+});

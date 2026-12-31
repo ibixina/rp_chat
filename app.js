@@ -25,6 +25,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const MEMORY_AUTO_SYNC_INTERVAL = 12;
   const DEFAULT_OPENROUTER_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
   const ERNIE_FREE_MODEL = 'baidu/ernie-5.5-flash-preview:free';
+  const DEFAULT_LMSTUDIO_MODEL = 'local-model';
   const chatTimeFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 
   // -------------------------------------------------------------
@@ -292,7 +293,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const provider = (rawSet.provider || 'openrouter').toLowerCase();
       const model = rawSet.model || (provider === 'deepinfra'
         ? 'NousResearch/Hermes-3-Llama-3.1-70B'
-        : provider === 'webbridge' ? 'deepseek-chat' : DEFAULT_OPENROUTER_MODEL);
+        : provider === 'webbridge' ? 'deepseek-chat'
+          : provider === 'lmstudio' ? DEFAULT_LMSTUDIO_MODEL : DEFAULT_OPENROUTER_MODEL);
       const memoryProvider = (rawSet.memoryProvider || 'inherit').toLowerCase();
       const memoryModel = rawSet.memoryModel || 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
@@ -303,6 +305,7 @@ document.addEventListener('DOMContentLoaded', () => {
         lastOpenRouterModel: rawSet.lastOpenRouterModel || (provider === 'openrouter' ? model : DEFAULT_OPENROUTER_MODEL),
         lastDeepInfraModel: rawSet.lastDeepInfraModel || (provider === 'deepinfra' ? model : 'NousResearch/Hermes-3-Llama-3.1-70B'),
         lastWebBridgeModel: rawSet.lastWebBridgeModel || (provider === 'webbridge' ? model : 'deepseek-chat'),
+        lastLmStudioModel: rawSet.lastLmStudioModel || (provider === 'lmstudio' ? model : DEFAULT_LMSTUDIO_MODEL),
         temperature: 0.68,
         frequencyPenalty: 0,
         presencePenalty: 0,
@@ -313,9 +316,12 @@ document.addEventListener('DOMContentLoaded', () => {
         memoryModel: 'nvidia/nemotron-3-ultra-550b-a55b:free',
         lastMemOpenRouterModel: rawSet.lastMemOpenRouterModel || (memoryProvider === 'openrouter' ? memoryModel : 'nvidia/nemotron-3-ultra-550b-a55b:free'),
         lastMemDeepInfraModel: rawSet.lastMemDeepInfraModel || (memoryProvider === 'deepinfra' ? memoryModel : 'NousResearch/Hermes-3-Llama-3.1-70B'),
+        lastMemLmStudioModel: rawSet.lastMemLmStudioModel || (memoryProvider === 'lmstudio' ? memoryModel : DEFAULT_LMSTUDIO_MODEL),
         memoryBudget: 5000,
         openrouterKey: '',
         deepinfraKey: '',
+        lmstudioUrl: '',
+        lmstudioKey: '',
         customModels: [],
         ...rawSet,
         webBridgeKind
@@ -1770,29 +1776,42 @@ Use square brackets for any physical actions.`;
 
     const model = settings.model || (provider === 'deepinfra'
       ? 'NousResearch/Hermes-3-Llama-3.1-70B'
-      : DEFAULT_OPENROUTER_MODEL);
+      : provider === 'lmstudio' ? 'local-model' : DEFAULT_OPENROUTER_MODEL);
 
-    let apiKey = provider === 'deepinfra' ? settings.deepinfraKey : settings.openrouterKey;
-    if (!apiKey) {
-      apiKey = settings.openrouterKey || settings.deepinfraKey;
-    }
-
-    if (!apiKey) {
-      throw new Error(`API key for ${provider === 'deepinfra' ? 'DeepInfra' : 'OpenRouter'} is missing. Click the profile icon to open Settings and enter your API Key.`);
-    }
-
-    const endpoint = provider === 'deepinfra'
-      ? 'https://api.deepinfra.com/v1/openai/chat/completions'
-      : 'https://openrouter.ai/api/v1/chat/completions';
-
+    let endpoint;
     const headers = {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
+      'Content-Type': 'application/json'
     };
 
-    if (provider === 'openrouter') {
-      headers['HTTP-Referer'] = window.location.origin;
-      headers['X-OpenRouter-Title'] = 'Persona Chat App';
+    if (provider === 'lmstudio') {
+      const baseUrl = normalizeLmStudioBaseUrl(settings.lmstudioUrl);
+      if (!baseUrl) {
+        throw new Error('LM Studio Server URL is missing. Click the profile icon to open Settings and enter your LM Studio / Tailscale address (e.g. http://100.x.y.z:1234/v1).');
+      }
+      endpoint = `${baseUrl}/chat/completions`;
+      const lmstudioKey = (settings.lmstudioKey || '').trim();
+      if (lmstudioKey) {
+        headers['Authorization'] = `Bearer ${lmstudioKey}`;
+      }
+    } else {
+      let apiKey = provider === 'deepinfra' ? settings.deepinfraKey : settings.openrouterKey;
+      if (!apiKey) {
+        apiKey = settings.openrouterKey || settings.deepinfraKey;
+      }
+
+      if (!apiKey) {
+        throw new Error(`API key for ${provider === 'deepinfra' ? 'DeepInfra' : 'OpenRouter'} is missing. Click the profile icon to open Settings and enter your API Key.`);
+      }
+
+      endpoint = provider === 'deepinfra'
+        ? 'https://api.deepinfra.com/v1/openai/chat/completions'
+        : 'https://openrouter.ai/api/v1/chat/completions';
+      headers['Authorization'] = `Bearer ${apiKey}`;
+
+      if (provider === 'openrouter') {
+        headers['HTTP-Referer'] = window.location.origin;
+        headers['X-OpenRouter-Title'] = 'Persona Chat App';
+      }
     }
 
     const payload = {
@@ -1811,12 +1830,26 @@ Use square brackets for any physical actions.`;
     }
     logEvent('AI_INFERENCE', `Sending stream completion request via ${provider.toUpperCase()}`, { model, temperature: payload.temperature, messageCount: promptMessages.length });
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-      signal
-    });
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal
+      });
+    } catch (err) {
+      if (provider === 'lmstudio' && err?.name !== 'AbortError') {
+        const isMixedContent = typeof window !== 'undefined'
+          && window?.location?.protocol === 'https:'
+          && endpoint.startsWith('http://');
+        const hint = isMixedContent
+          ? ' This page is loaded over HTTPS, so browsers block plain HTTP requests to LM Studio. Use an HTTPS Tailscale URL (e.g. `tailscale serve`), open this app over HTTP, or run the included Node server.'
+          : ' Verify Tailscale is connected on both devices and that LM Studio has "Serve on Local Network" and "Enable CORS" enabled.';
+        throw new Error(`Could not reach LM Studio server at ${endpoint}.${hint} (${err.message || err})`);
+      }
+      throw err;
+    }
 
     if (!response.ok) {
       const errText = await response.text();
@@ -1894,6 +1927,30 @@ Use square brackets for any physical actions.`;
     return fullText;
   }
 
+  function normalizeLmStudioBaseUrl(rawUrl) {
+    const trimmed = (rawUrl || '').trim();
+    if (!trimmed) return '';
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+    let parsed;
+    try {
+      parsed = new URL(withScheme);
+    } catch (_) {
+      throw new Error(`Invalid LM Studio Server URL: "${trimmed}". Example: http://100.x.y.z:1234/v1`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`LM Studio Server URL must use http:// or https:// (got "${parsed.protocol}").`);
+    }
+    let pathname = parsed.pathname.replace(/\/+$/, '');
+    pathname = pathname.replace(/\/chat\/completions$/i, '').replace(/\/models$/i, '');
+    if (!pathname || pathname === '/') {
+      pathname = '/v1';
+    } else if (!/\/v\d+$/i.test(pathname)) {
+      pathname = `${pathname}/v1`;
+    }
+    parsed.pathname = pathname;
+    return parsed.toString().replace(/\/+$/, '');
+  }
+
   function applyMemoryDelta(existingMemory, output, entries) {
     return ConversationMemory.applyDelta(existingMemory, output, entries);
   }
@@ -1931,7 +1988,8 @@ Use square brackets for any physical actions.`;
       const provider = (dedicated ? settings.memoryProvider : settings.provider || 'openrouter').toLowerCase();
       const model = (dedicated ? settings.memoryModel : settings.model)
         || (provider === 'deepinfra' ? 'NousResearch/Hermes-3-Llama-3.1-70B'
-          : provider === 'webbridge' ? 'deepseek-chat' : DEFAULT_OPENROUTER_MODEL);
+          : provider === 'webbridge' ? 'deepseek-chat'
+            : provider === 'lmstudio' ? DEFAULT_LMSTUDIO_MODEL : DEFAULT_OPENROUTER_MODEL);
       const transcript = batch.map(({ sender, text }) => `${sender.toUpperCase()}: ${text}`).join('\n\n');
       const { background, entries } = ConversationMemory.buildSummaryInput(baseMemory, transcript);
       const savedPreferences = previousPrompt?.trim();
@@ -2011,7 +2069,9 @@ ${preferences}`
         ? settings.memoryProvider.toLowerCase()
         : (settings.provider || 'openrouter').toLowerCase();
       const model = usesDedicatedMemoryProvider
-        ? (settings.memoryModel || (provider === 'deepinfra' ? 'NousResearch/Hermes-3-Llama-3.1-70B' : 'nvidia/nemotron-3-ultra-550b-a55b:free'))
+        ? (settings.memoryModel || (provider === 'deepinfra'
+          ? 'NousResearch/Hermes-3-Llama-3.1-70B'
+          : provider === 'lmstudio' ? DEFAULT_LMSTUDIO_MODEL : 'nvidia/nemotron-3-ultra-550b-a55b:free'))
         : settings.model;
       const memberNameById = Object.fromEntries(
         group.memberIds.map(personaId => [personaId, LocalDB.getPersona(personaId)?.name || 'Former member'])
@@ -3007,6 +3067,9 @@ ${preferences}`
     webbridge: [
       { value: 'deepseek-chat', label: 'DeepSeek Web: Use model selected in DeepSeek' },
       { value: 'gemini-advanced', label: 'Gemini Web: Advanced' }
+    ],
+    lmstudio: [
+      { value: DEFAULT_LMSTUDIO_MODEL, label: 'LM Studio: Loaded / Default Model' }
     ]
   };
 
@@ -3021,7 +3084,8 @@ ${preferences}`
     'deepseek-chat',
     'deepseek-reasoner',
     'deepseek-expert',
-    'gemini-advanced'
+    'gemini-advanced',
+    DEFAULT_LMSTUDIO_MODEL
   ]);
 
   const OPENROUTER_ONLY_PRESETS = new Set([
@@ -3044,40 +3108,58 @@ ${preferences}`
     'gemini-advanced'
   ]);
 
+  const LMSTUDIO_ONLY_PRESETS = new Set([
+    DEFAULT_LMSTUDIO_MODEL
+  ]);
+
   let settingsProviderModels = {
     openrouter: DEFAULT_OPENROUTER_MODEL,
     deepinfra: 'NousResearch/Hermes-3-Llama-3.1-70B',
-    webbridge: 'deepseek-chat'
+    webbridge: 'deepseek-chat',
+    lmstudio: DEFAULT_LMSTUDIO_MODEL
   };
 
   let settingsMemProviderModels = {
     openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-    deepinfra: 'NousResearch/Hermes-3-Llama-3.1-70B'
+    deepinfra: 'NousResearch/Hermes-3-Llama-3.1-70B',
+    lmstudio: DEFAULT_LMSTUDIO_MODEL
   };
 
   function getActiveChatProvider() {
+    if (document.getElementById('card-lmstudio')?.classList.contains('active')) return 'lmstudio';
     if (document.getElementById('card-webbridge')?.classList.contains('active')) return 'webbridge';
     if (document.getElementById('card-deepinfra')?.classList.contains('active')) return 'deepinfra';
     return 'openrouter';
   }
 
   function getDefaultProviderModel(provider) {
+    if (provider === 'lmstudio') return DEFAULT_LMSTUDIO_MODEL;
     if (provider === 'webbridge') return 'deepseek-chat';
     if (provider === 'deepinfra') return 'NousResearch/Hermes-3-Llama-3.1-70B';
     return DEFAULT_OPENROUTER_MODEL;
   }
 
   function isUnavailablePreset(provider, model) {
+    if (provider === 'lmstudio') {
+      return OPENROUTER_ONLY_PRESETS.has(model)
+        || DEEPINFRA_ONLY_PRESETS.has(model)
+        || WEB_BRIDGE_ONLY_PRESETS.has(model);
+    }
     if (provider === 'webbridge') {
       return OPENROUTER_ONLY_PRESETS.has(model)
         || DEEPINFRA_ONLY_PRESETS.has(model)
+        || LMSTUDIO_ONLY_PRESETS.has(model)
         || model === 'deepseek-reasoner'
         || model === 'deepseek-expert';
     }
     if (provider === 'deepinfra') {
-      return OPENROUTER_ONLY_PRESETS.has(model) || WEB_BRIDGE_ONLY_PRESETS.has(model);
+      return OPENROUTER_ONLY_PRESETS.has(model)
+        || WEB_BRIDGE_ONLY_PRESETS.has(model)
+        || LMSTUDIO_ONLY_PRESETS.has(model);
     }
-    return DEEPINFRA_ONLY_PRESETS.has(model) || WEB_BRIDGE_ONLY_PRESETS.has(model);
+    return DEEPINFRA_ONLY_PRESETS.has(model)
+      || WEB_BRIDGE_ONLY_PRESETS.has(model)
+      || LMSTUDIO_ONLY_PRESETS.has(model);
   }
 
   function getSavedCustomModels() {
@@ -3112,9 +3194,23 @@ ${preferences}`
   }
 
   function getActiveMemoryProvider() {
+    if (document.getElementById('card-mem-lmstudio')?.classList.contains('active')) return 'lmstudio';
     if (document.getElementById('card-mem-deepinfra')?.classList.contains('active')) return 'deepinfra';
     if (document.getElementById('card-mem-openrouter')?.classList.contains('active')) return 'openrouter';
     return getActiveChatProvider();
+  }
+
+  function updateLmStudioSettingsVisibility() {
+    const lmStudioSettingsGroup = document.getElementById('lmstudio-settings-group');
+    const lmStudioMemNote = document.getElementById('lmstudio-memory-note');
+    const memUsesLmStudio = document.getElementById('card-mem-lmstudio')?.classList.contains('active');
+    const chatUsesLmStudio = getActiveChatProvider() === 'lmstudio';
+    if (lmStudioSettingsGroup) {
+      lmStudioSettingsGroup.style.display = (chatUsesLmStudio || memUsesLmStudio) ? 'flex' : 'none';
+    }
+    if (lmStudioMemNote) {
+      lmStudioMemNote.style.display = memUsesLmStudio ? 'block' : 'none';
+    }
   }
 
   function saveCustomModel(modelStr) {
@@ -3347,13 +3443,17 @@ ${preferences}`
     const openrouterKeyInput = document.getElementById('settings-openrouter-key');
     const deepinfraKeyInput = document.getElementById('settings-deepinfra-key');
     const webBridgeKindInput = document.getElementById('settings-web-bridge-kind');
+    const lmstudioUrlInput = document.getElementById('settings-lmstudio-url');
+    const lmstudioKeyInput = document.getElementById('settings-lmstudio-key');
     if (openrouterKeyInput) openrouterKeyInput.value = settings.openrouterKey || '';
     if (deepinfraKeyInput) deepinfraKeyInput.value = settings.deepinfraKey || '';
     if (webBridgeKindInput) webBridgeKindInput.value = settings.webBridgeKind || 'deepseek';
+    if (lmstudioUrlInput) lmstudioUrlInput.value = settings.lmstudioUrl || '';
+    if (lmstudioKeyInput) lmstudioKeyInput.value = settings.lmstudioKey || '';
 
     const storedProvider = (settings.provider || 'openrouter').toLowerCase();
     const provider = PROVIDER_PRESET_MODELS[storedProvider] ? storedProvider : 'openrouter';
-    ['openrouter', 'deepinfra', 'webbridge'].forEach(candidate => {
+    ['openrouter', 'deepinfra', 'webbridge', 'lmstudio'].forEach(candidate => {
       const card = document.getElementById(`card-${candidate}`);
       const isActive = candidate === provider;
       card?.classList.toggle('active', isActive);
@@ -3367,7 +3467,8 @@ ${preferences}`
     const savedModels = {
       openrouter: settings.lastOpenRouterModel,
       deepinfra: settings.lastDeepInfraModel,
-      webbridge: settings.lastWebBridgeModel
+      webbridge: settings.lastWebBridgeModel,
+      lmstudio: settings.lastLmStudioModel
     };
     savedModels[provider] = settings.model || savedModels[provider];
     for (const [candidate, model] of Object.entries(savedModels)) {
@@ -3419,26 +3520,33 @@ ${preferences}`
     const cardMemInherit = document.getElementById('card-mem-inherit');
     const cardMemOpenRouter = document.getElementById('card-mem-openrouter');
     const cardMemDeepInfra = document.getElementById('card-mem-deepinfra');
+    const cardMemLmStudio = document.getElementById('card-mem-lmstudio');
     const groupMemoryModel = document.getElementById('group-memory-model');
 
     cardMemInherit?.classList.toggle('active', memProv === 'inherit');
     cardMemOpenRouter?.classList.toggle('active', memProv === 'openrouter');
     cardMemDeepInfra?.classList.toggle('active', memProv === 'deepinfra');
+    cardMemLmStudio?.classList.toggle('active', memProv === 'lmstudio');
 
     if (groupMemoryModel) {
       groupMemoryModel.style.display = memProv === 'inherit' ? 'none' : 'block';
     }
+    updateLmStudioSettingsVisibility();
 
     let memOpenrouterModel = settings.lastMemOpenRouterModel || (memProv === 'openrouter' ? settings.memoryModel : 'nvidia/nemotron-3-ultra-550b-a55b:free');
-    if (DEEPINFRA_ONLY_PRESETS.has(memOpenrouterModel)) memOpenrouterModel = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+    if (isUnavailablePreset('openrouter', memOpenrouterModel)) memOpenrouterModel = 'nvidia/nemotron-3-ultra-550b-a55b:free';
     settingsMemProviderModels.openrouter = memOpenrouterModel;
 
     let memDeepinfraModel = settings.lastMemDeepInfraModel || (memProv === 'deepinfra' ? settings.memoryModel : 'NousResearch/Hermes-3-Llama-3.1-70B');
-    if (OPENROUTER_ONLY_PRESETS.has(memDeepinfraModel)) memDeepinfraModel = 'NousResearch/Hermes-3-Llama-3.1-70B';
+    if (isUnavailablePreset('deepinfra', memDeepinfraModel)) memDeepinfraModel = 'NousResearch/Hermes-3-Llama-3.1-70B';
     settingsMemProviderModels.deepinfra = memDeepinfraModel;
 
+    let memLmstudioModel = settings.lastMemLmStudioModel || (memProv === 'lmstudio' ? settings.memoryModel : DEFAULT_LMSTUDIO_MODEL);
+    if (isUnavailablePreset('lmstudio', memLmstudioModel)) memLmstudioModel = DEFAULT_LMSTUDIO_MODEL;
+    settingsMemProviderModels.lmstudio = memLmstudioModel;
+
     if (memProv !== 'inherit') {
-      const currentMemActiveModel = settingsMemProviderModels[memProv] || (memProv === 'deepinfra' ? 'NousResearch/Hermes-3-Llama-3.1-70B' : 'nvidia/nemotron-3-ultra-550b-a55b:free');
+      const currentMemActiveModel = settingsMemProviderModels[memProv] || getDefaultProviderModel(memProv);
       setMemModelUI(currentMemActiveModel);
     }
 
@@ -3489,6 +3597,7 @@ ${preferences}`
   const cardOpenRouter = document.getElementById('card-openrouter');
   const cardDeepInfra = document.getElementById('card-deepinfra');
   const cardWebBridge = document.getElementById('card-webbridge');
+  const cardLmStudio = document.getElementById('card-lmstudio');
   const webBridgeSettingsGroup = document.getElementById('web-bridge-settings-group');
 
   async function updateWebBridgeStatus() {
@@ -3502,6 +3611,101 @@ ${preferences}`
     statusEl.style.color = available ? 'var(--accent-green)' : '#ea4335';
   }
 
+  function updateLmStudioMixedContentHint() {
+    const statusEl = document.getElementById('lmstudio-status');
+    const urlInput = document.getElementById('settings-lmstudio-url');
+    if (!statusEl || !urlInput) return;
+    const raw = urlInput.value.trim();
+    if (!raw) {
+      statusEl.textContent = 'Supports Tailscale IP (http://100.x.y.z:1234/v1), MagicDNS, or HTTPS via tailscale serve.';
+      statusEl.style.color = 'var(--text-muted)';
+      return;
+    }
+    try {
+      const normalized = normalizeLmStudioBaseUrl(raw);
+      if (window.location.protocol === 'https:' && normalized.startsWith('http://')) {
+        statusEl.textContent = `Warning: HTTPS page cannot call HTTP (${normalized}) due to browser mixed-content rules. Use an HTTPS Tailscale URL (tailscale serve) or run over HTTP.`;
+        statusEl.style.color = '#ea4335';
+      } else {
+        statusEl.textContent = `Endpoint: ${normalized}/chat/completions`;
+        statusEl.style.color = 'var(--text-muted)';
+      }
+    } catch (err) {
+      statusEl.textContent = err.message;
+      statusEl.style.color = '#ea4335';
+    }
+  }
+
+  async function fetchLmStudioModels() {
+    const statusEl = document.getElementById('lmstudio-status');
+    const urlInput = document.getElementById('settings-lmstudio-url');
+    const keyInput = document.getElementById('settings-lmstudio-key');
+    const btn = document.getElementById('btn-fetch-lmstudio-models');
+    if (!statusEl || !urlInput) return;
+
+    let baseUrl;
+    try {
+      baseUrl = normalizeLmStudioBaseUrl(urlInput.value);
+    } catch (err) {
+      statusEl.textContent = err.message;
+      statusEl.style.color = '#ea4335';
+      return;
+    }
+    if (!baseUrl) {
+      statusEl.textContent = 'Enter your LM Studio / Tailscale URL first (e.g. http://100.x.y.z:1234/v1).';
+      statusEl.style.color = '#ea4335';
+      return;
+    }
+
+    urlInput.value = baseUrl;
+    const apiKey = (keyInput?.value || '').trim();
+    const headers = apiKey ? { 'Authorization': `Bearer ${apiKey}` } : {};
+    statusEl.textContent = `Connecting to ${baseUrl}/models...`;
+    statusEl.style.color = 'var(--text-muted)';
+    if (btn) btn.disabled = true;
+
+    try {
+      const response = await fetch(`${baseUrl}/models`, { headers });
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`HTTP ${response.status}: ${ProviderErrors.describe(errText, response.statusText)}`);
+      }
+      const data = await response.json();
+      const models = Array.isArray(data?.data) ? data.data.map(m => m?.id).filter(Boolean) : [];
+      if (!models.length) {
+        statusEl.textContent = 'Connected, but no models are currently loaded in LM Studio.';
+        statusEl.style.color = 'var(--text-muted)';
+        return;
+      }
+      models.forEach(saveCustomModel);
+      if (getActiveChatProvider() === 'lmstudio') {
+        const current = getModelFromUI();
+        if (!current || current === DEFAULT_LMSTUDIO_MODEL) {
+          settingsProviderModels.lmstudio = models[0];
+          setModelUI(models[0]);
+        }
+      }
+      if (document.getElementById('card-mem-lmstudio')?.classList.contains('active')) {
+        const currentMem = getMemModelFromUI();
+        if (!currentMem || currentMem === DEFAULT_LMSTUDIO_MODEL) {
+          settingsMemProviderModels.lmstudio = models[0];
+          setMemModelUI(models[0]);
+        }
+      }
+      statusEl.textContent = `Connected. Found ${models.length} model${models.length === 1 ? '' : 's'} (added to model selector).`;
+      statusEl.style.color = 'var(--accent-green)';
+    } catch (err) {
+      const isMixedContent = window.location.protocol === 'https:' && baseUrl.startsWith('http://');
+      const hint = isMixedContent
+        ? ' Browsers block HTTP requests from HTTPS pages; use tailscale serve for HTTPS.'
+        : ' Check Tailscale connectivity, "Serve on Local Network", and "Enable CORS" in LM Studio.';
+      statusEl.textContent = `Connection failed: ${err.message || err}.${hint}`;
+      statusEl.style.color = '#ea4335';
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   function switchProvider(newProvider) {
     const currentProvider = getActiveChatProvider();
     if (currentProvider === newProvider) return;
@@ -3511,7 +3715,8 @@ ${preferences}`
     [
       ['openrouter', cardOpenRouter],
       ['deepinfra', cardDeepInfra],
-      ['webbridge', cardWebBridge]
+      ['webbridge', cardWebBridge],
+      ['lmstudio', cardLmStudio]
     ].forEach(([provider, card]) => {
       const isActive = provider === newProvider;
       card?.classList.toggle('active', isActive);
@@ -3522,6 +3727,8 @@ ${preferences}`
       webBridgeSettingsGroup.style.display = newProvider === 'webbridge' ? 'flex' : 'none';
     }
     if (newProvider === 'webbridge') updateWebBridgeStatus();
+    updateLmStudioSettingsVisibility();
+    if (newProvider === 'lmstudio') updateLmStudioMixedContentHint();
 
     let nextModel = settingsProviderModels[newProvider];
     if (!nextModel || isUnavailablePreset(newProvider, nextModel)) {
@@ -3535,6 +3742,9 @@ ${preferences}`
   cardOpenRouter?.addEventListener('click', () => switchProvider('openrouter'));
   cardDeepInfra?.addEventListener('click', () => switchProvider('deepinfra'));
   cardWebBridge?.addEventListener('click', () => switchProvider('webbridge'));
+  cardLmStudio?.addEventListener('click', () => switchProvider('lmstudio'));
+  document.getElementById('settings-lmstudio-url')?.addEventListener('input', updateLmStudioMixedContentHint);
+  document.getElementById('btn-fetch-lmstudio-models')?.addEventListener('click', fetchLmStudioModels);
 
   const webBridgeKindInput = document.getElementById('settings-web-bridge-kind');
   webBridgeKindInput?.addEventListener('change', () => {
@@ -3561,10 +3771,18 @@ ${preferences}`
   const cardMemInherit = document.getElementById('card-mem-inherit');
   const cardMemOpenRouter = document.getElementById('card-mem-openrouter');
   const cardMemDeepInfra = document.getElementById('card-mem-deepinfra');
+  const cardMemLmStudio = document.getElementById('card-mem-lmstudio');
   const groupMemoryModel = document.getElementById('group-memory-model');
 
+  function getSelectedMemRoute() {
+    if (cardMemLmStudio?.classList.contains('active')) return 'lmstudio';
+    if (cardMemDeepInfra?.classList.contains('active')) return 'deepinfra';
+    if (cardMemOpenRouter?.classList.contains('active')) return 'openrouter';
+    return 'inherit';
+  }
+
   function switchMemProvider(newMemProv) {
-    const currentMemProv = cardMemDeepInfra?.classList.contains('active') ? 'deepinfra' : (cardMemOpenRouter?.classList.contains('active') ? 'openrouter' : 'inherit');
+    const currentMemProv = getSelectedMemRoute();
 
     if (currentMemProv !== 'inherit') {
       settingsMemProviderModels[currentMemProv] = getMemModelFromUI();
@@ -3573,17 +3791,18 @@ ${preferences}`
     cardMemInherit?.classList.toggle('active', newMemProv === 'inherit');
     cardMemOpenRouter?.classList.toggle('active', newMemProv === 'openrouter');
     cardMemDeepInfra?.classList.toggle('active', newMemProv === 'deepinfra');
+    cardMemLmStudio?.classList.toggle('active', newMemProv === 'lmstudio');
 
     if (groupMemoryModel) {
       groupMemoryModel.style.display = newMemProv === 'inherit' ? 'none' : 'block';
     }
+    updateLmStudioSettingsVisibility();
+    if (newMemProv === 'lmstudio') updateLmStudioMixedContentHint();
 
     if (newMemProv !== 'inherit') {
       let nextMemModel = settingsMemProviderModels[newMemProv];
-      if (!nextMemModel || (newMemProv === 'deepinfra' && OPENROUTER_ONLY_PRESETS.has(nextMemModel))) {
-        nextMemModel = 'NousResearch/Hermes-3-Llama-3.1-70B';
-      } else if (!nextMemModel || (newMemProv === 'openrouter' && DEEPINFRA_ONLY_PRESETS.has(nextMemModel))) {
-        nextMemModel = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+      if (!nextMemModel || isUnavailablePreset(newMemProv, nextMemModel)) {
+        nextMemModel = getDefaultProviderModel(newMemProv);
       }
       settingsMemProviderModels[newMemProv] = nextMemModel;
       setMemModelUI(nextMemModel);
@@ -3593,6 +3812,7 @@ ${preferences}`
   if (cardMemInherit) cardMemInherit.addEventListener('click', () => switchMemProvider('inherit'));
   if (cardMemOpenRouter) cardMemOpenRouter.addEventListener('click', () => switchMemProvider('openrouter'));
   if (cardMemDeepInfra) cardMemDeepInfra.addEventListener('click', () => switchMemProvider('deepinfra'));
+  if (cardMemLmStudio) cardMemLmStudio.addEventListener('click', () => switchMemProvider('lmstudio'));
 
   const modelPresetEl = document.getElementById('settings-model-preset');
   const modelCustomEl = document.getElementById('settings-model-custom');
@@ -3636,7 +3856,7 @@ ${preferences}`
   const btnAddMemCustomModel = document.getElementById('btn-add-mem-custom-model');
 
   function updateCurrentMemProviderModelTracking() {
-    const activeMemProv = cardMemDeepInfra?.classList.contains('active') ? 'deepinfra' : (cardMemOpenRouter?.classList.contains('active') ? 'openrouter' : 'inherit');
+    const activeMemProv = getSelectedMemRoute();
     if (activeMemProv !== 'inherit') {
       settingsMemProviderModels[activeMemProv] = getMemModelFromUI();
     }
@@ -3733,14 +3953,31 @@ ${preferences}`
     btnSaveSettings.addEventListener('click', async () => {
       const openrouterKey = document.getElementById('settings-openrouter-key')?.value.trim() || '';
       const deepinfraKey = document.getElementById('settings-deepinfra-key')?.value.trim() || '';
+      const lmstudioKey = document.getElementById('settings-lmstudio-key')?.value.trim() || '';
+      const rawLmStudioUrl = document.getElementById('settings-lmstudio-url')?.value.trim() || '';
       const webBridgeKind = document.getElementById('settings-web-bridge-kind')?.value || 'deepseek';
       const provider = getActiveChatProvider();
+      const memoryProvider = getSelectedMemRoute();
+
+      let lmstudioUrl = '';
+      if (rawLmStudioUrl) {
+        try {
+          lmstudioUrl = normalizeLmStudioBaseUrl(rawLmStudioUrl);
+        } catch (err) {
+          showToast(err.message, 'error');
+          return;
+        }
+      } else if (provider === 'lmstudio' || memoryProvider === 'lmstudio') {
+        showToast('Enter your LM Studio Server URL (e.g. http://100.x.y.z:1234/v1).', 'error');
+        return;
+      }
 
       settingsProviderModels[provider] = getModelFromUI();
       const model = settingsProviderModels[provider];
       const lastOpenRouterModel = settingsProviderModels.openrouter;
       const lastDeepInfraModel = settingsProviderModels.deepinfra;
       const lastWebBridgeModel = settingsProviderModels.webbridge;
+      const lastLmStudioModel = settingsProviderModels.lmstudio;
 
       const temperature = parseFloat(tempInput?.value || 0.68);
       const frequencyPenalty = parseFloat(freqInput?.value || 0);
@@ -3750,16 +3987,13 @@ ${preferences}`
       const maxMessageHistory = parseInt(document.getElementById('settings-max-history')?.value || 30, 10);
       const maxTokens = parseInt(maxTokensInput?.value || 1200, 10);
 
-      const isMemOpenRouter = document.getElementById('card-mem-openrouter')?.classList.contains('active');
-      const isMemDeepInfra = document.getElementById('card-mem-deepinfra')?.classList.contains('active');
-      const memoryProvider = isMemDeepInfra ? 'deepinfra' : (isMemOpenRouter ? 'openrouter' : 'inherit');
-
       if (memoryProvider !== 'inherit') {
         settingsMemProviderModels[memoryProvider] = getMemModelFromUI();
       }
       const memoryModel = memoryProvider === 'inherit' ? 'nvidia/nemotron-3-ultra-550b-a55b:free' : settingsMemProviderModels[memoryProvider];
       const lastMemOpenRouterModel = settingsMemProviderModels['openrouter'];
       const lastMemDeepInfraModel = settingsMemProviderModels['deepinfra'];
+      const lastMemLmStudioModel = settingsMemProviderModels['lmstudio'];
       const memoryBudget = parseInt(memBudgetNumInput?.value || document.getElementById('settings-memory-budget')?.value || 5000, 10);
 
       if (model && !BUILTIN_PRESET_VALUES.has(model)) saveCustomModel(model);
@@ -3772,12 +4006,15 @@ ${preferences}`
         theme,
         openrouterKey,
         deepinfraKey,
+        lmstudioUrl,
+        lmstudioKey,
         webBridgeKind,
         provider,
         model,
         lastOpenRouterModel,
         lastDeepInfraModel,
         lastWebBridgeModel,
+        lastLmStudioModel,
         temperature,
         frequencyPenalty,
         presencePenalty,
@@ -3789,6 +4026,7 @@ ${preferences}`
         memoryModel,
         lastMemOpenRouterModel,
         lastMemDeepInfraModel,
+        lastMemLmStudioModel,
         memoryBudget
       });
 
@@ -3798,7 +4036,7 @@ ${preferences}`
     });
   }
 
-  if (btnUserProfile) btnUserProfile.addEventListener('click', () => { loadSettingsIntoUI(); showModal(settingsModal); });
+  if (btnUserProfile) btnUserProfile.addEventListener('click', () => { loadSettingsIntoUI(); updateLmStudioMixedContentHint(); showModal(settingsModal); });
   if (btnCloseSettingsModal) btnCloseSettingsModal.addEventListener('click', () => hideModal(settingsModal));
   if (btnCancelSettings) btnCancelSettings.addEventListener('click', () => hideModal(settingsModal));
 

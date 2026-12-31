@@ -12,7 +12,40 @@ const { importPerchanceExport } = require("./import-perchance");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Dynamic AI Client Factory (Supports OpenRouter & DeepInfra for both Chat and Memory Summarization)
+// Normalize LM Studio / OpenAI-compatible base URL (supports bare Tailscale IP:port)
+function normalizeLmStudioBaseUrl(rawUrl) {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) return "";
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : `http://${trimmed}`;
+  let parsed;
+  try {
+    parsed = new URL(withScheme);
+  } catch (_) {
+    throw new Error(
+      `Invalid LM Studio Server URL: "${trimmed}". Example: http://100.x.y.z:1234/v1`,
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `LM Studio Server URL must use http:// or https:// (got "${parsed.protocol}").`,
+    );
+  }
+  let pathname = parsed.pathname.replace(/\/+$/, "");
+  pathname = pathname
+    .replace(/\/chat\/completions$/i, "")
+    .replace(/\/models$/i, "");
+  if (!pathname || pathname === "/") {
+    pathname = "/v1";
+  } else if (!/\/v\d+$/i.test(pathname)) {
+    pathname = `${pathname}/v1`;
+  }
+  parsed.pathname = pathname;
+  return parsed.toString().replace(/\/+$/, "");
+}
+
+// Dynamic AI Client Factory (Supports OpenRouter, DeepInfra & LM Studio for both Chat and Memory Summarization)
 function getAiClientAndModel(forMemory = false) {
   const settings = db.getSettings();
 
@@ -24,10 +57,22 @@ function getAiClientAndModel(forMemory = false) {
     settings.memoryProvider !== "inherit"
   ) {
     provider = settings.memoryProvider.toLowerCase();
-    model = settings.memoryModel || "nvidia/nemotron-3-ultra-550b-a55b:free";
+    model =
+      settings.memoryModel ||
+      (provider === "lmstudio"
+        ? "local-model"
+        : provider === "deepinfra"
+          ? "NousResearch/Hermes-3-Llama-3.1-70B"
+          : "nvidia/nemotron-3-ultra-550b-a55b:free");
   } else {
     provider = (settings.provider || "openrouter").toLowerCase();
-    model = settings.model || "sao10k/l3.3-euryale-70b";
+    model =
+      settings.model ||
+      (provider === "lmstudio"
+        ? "local-model"
+        : provider === "deepinfra"
+          ? "NousResearch/Hermes-3-Llama-3.1-70B"
+          : "sao10k/l3.3-euryale-70b");
   }
 
   let apiKey, baseURL;
@@ -35,6 +80,17 @@ function getAiClientAndModel(forMemory = false) {
   if (provider === "deepinfra") {
     apiKey = process.env.DEEPINFRA_API_KEY;
     baseURL = "https://api.deepinfra.com/v1/openai";
+  } else if (provider === "lmstudio") {
+    baseURL = normalizeLmStudioBaseUrl(
+      settings.lmstudioUrl || process.env.LMSTUDIO_BASE_URL,
+    );
+    if (!baseURL) {
+      throw new Error(
+        "LM Studio base URL is missing. Set LMSTUDIO_BASE_URL in .env or lmstudioUrl in settings (e.g. http://100.x.y.z:1234/v1).",
+      );
+    }
+    apiKey =
+      process.env.LMSTUDIO_API_KEY || settings.lmstudioKey || "lm-studio";
   } else {
     // OpenRouter
     apiKey =
@@ -199,6 +255,8 @@ async function handleAiStream(
         session_id: `persona-${personaId}`,
       };
     } else if (provider === "deepinfra") {
+      reqOptions.extra_body = { repetition_penalty: repPen };
+    } else if (provider === "lmstudio" && repPen > 1) {
       reqOptions.extra_body = { repetition_penalty: repPen };
     }
     reqOptions.messages = finalMessages;
