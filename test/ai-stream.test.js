@@ -231,3 +231,39 @@ test('LM Studio mixed-content network failures explain HTTPS Tailscale setup', a
     /tailscale serve/i
   );
 });
+
+test('LM Studio merges multiple and trailing system messages into a single leading system message', async () => {
+  let sentBody;
+  const encoder = new TextEncoder();
+  const context = vm.createContext({
+    URL, TextDecoder, ProviderErrors, window: { location: { origin: 'http://localhost', protocol: 'http:' } }, logEvent() {},
+    fetch: async (_url, init) => {
+      sentBody = JSON.parse(init.body);
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(textEvent('OK') + '\n'));
+          controller.enqueue(encoder.encode('data: [DONE]\n'));
+          controller.close();
+        }
+      }), { status: 200 });
+    }
+  });
+  vm.runInContext(`${streamSource}\nthis.complete = streamAiCompletion;`, context);
+  await context.complete(
+    [
+      { role: 'system', content: 'Base system prompt' },
+      { role: 'system', content: 'Group context' },
+      { role: 'user', content: 'Hello' },
+      { role: 'assistant', content: 'Hi there' },
+      { role: 'system', content: '[END INSTRUCTION] Stay concise' }
+    ],
+    { provider: 'lmstudio', lmstudioUrl: 'http://100.64.179.58:1234/v1', model: 'qwen3.8-27b-uncensored' },
+    () => {},
+    true
+  );
+  assert.deepEqual(sentBody.messages, [
+    { role: 'system', content: 'Base system prompt\n\nGroup context\n\n[END INSTRUCTION] Stay concise' },
+    { role: 'user', content: 'Hello' },
+    { role: 'assistant', content: 'Hi there' }
+  ]);
+});

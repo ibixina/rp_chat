@@ -1814,9 +1814,13 @@ Use square brackets for any physical actions.`;
       }
     }
 
+    const finalMessages = provider === 'lmstudio'
+      ? normalizeMessagesForLmStudio(promptMessages)
+      : promptMessages;
+
     const payload = {
       model: model,
-      messages: promptMessages,
+      messages: finalMessages,
       temperature: settings.temperature !== undefined ? parseFloat(settings.temperature) : 0.68,
       max_tokens: settings.maxTokens || settings.max_tokens || (settings.isMemory ? (settings.memoryBudget || 5000) : 1200),
       stream: true
@@ -1828,7 +1832,7 @@ Use square brackets for any physical actions.`;
       if (Number(settings.presencePenalty)) payload.presence_penalty = Number(settings.presencePenalty);
       if (Number(settings.repetitionPenalty) > 1) payload.repetition_penalty = Number(settings.repetitionPenalty);
     }
-    logEvent('AI_INFERENCE', `Sending stream completion request via ${provider.toUpperCase()}`, { model, temperature: payload.temperature, messageCount: promptMessages.length });
+    logEvent('AI_INFERENCE', `Sending stream completion request via ${provider.toUpperCase()}`, { model, temperature: payload.temperature, messageCount: finalMessages.length });
 
     let response;
     try {
@@ -1949,6 +1953,25 @@ Use square brackets for any physical actions.`;
     }
     parsed.pathname = pathname;
     return parsed.toString().replace(/\/+$/, '');
+  }
+
+  function normalizeMessagesForLmStudio(messages) {
+    if (!Array.isArray(messages) || !messages.length) return messages;
+    const systemParts = [];
+    const rest = [];
+    for (const msg of messages) {
+      if (msg && msg.role === 'system') {
+        const text = typeof msg.content === 'string'
+          ? msg.content
+          : (Array.isArray(msg.content) ? msg.content.map(part => part?.text || '').join('\n') : '');
+        if (text.trim()) systemParts.push(text.trim());
+      } else if (msg) {
+        rest.push(msg);
+      }
+    }
+    return systemParts.length
+      ? [{ role: 'system', content: systemParts.join('\n\n') }, ...rest]
+      : rest;
   }
 
   function applyMemoryDelta(existingMemory, output, entries) {

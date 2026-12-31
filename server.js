@@ -177,6 +177,28 @@ function estimateMessagesTokens(messages) {
   return messages.reduce((sum, m) => sum + estimateTokens(typeof m.content === "string" ? m.content : (m.content?.[0]?.text || "")) + 4, 0);
 }
 
+function normalizeMessagesForLmStudio(messages) {
+  if (!Array.isArray(messages) || !messages.length) return messages;
+  const systemParts = [];
+  const rest = [];
+  for (const msg of messages) {
+    if (msg && msg.role === "system") {
+      const text =
+        typeof msg.content === "string"
+          ? msg.content
+          : Array.isArray(msg.content)
+            ? msg.content.map((part) => part?.text || "").join("\n")
+            : "";
+      if (text.trim()) systemParts.push(text.trim());
+    } else if (msg) {
+      rest.push(msg);
+    }
+  }
+  return systemParts.length
+    ? [{ role: "system", content: systemParts.join("\n\n") }, ...rest]
+    : rest;
+}
+
 // OpenRouter Prompt Caching Helper (attaches cache_control to initial system prompt)
 function prepareOpenRouterMessages(messages) {
   if (!Array.isArray(messages) || messages.length === 0) return messages;
@@ -256,8 +278,9 @@ async function handleAiStream(
       };
     } else if (provider === "deepinfra") {
       reqOptions.extra_body = { repetition_penalty: repPen };
-    } else if (provider === "lmstudio" && repPen > 1) {
-      reqOptions.extra_body = { repetition_penalty: repPen };
+    } else if (provider === "lmstudio") {
+      finalMessages = normalizeMessagesForLmStudio(promptMessages);
+      if (repPen > 1) reqOptions.extra_body = { repetition_penalty: repPen };
     }
     reqOptions.messages = finalMessages;
 
